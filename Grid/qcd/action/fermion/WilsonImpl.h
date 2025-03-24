@@ -252,6 +252,13 @@ typedef WilsonImpl<vComplex,  FundamentalRepresentation, CoeffComplex > ZWilsonI
 typedef WilsonImpl<vComplexF, FundamentalRepresentation, CoeffComplex > ZWilsonImplF; // Float
 typedef WilsonImpl<vComplexD, FundamentalRepresentation, CoeffComplex > ZWilsonImplD; // Double
 
+// Sp(2N)
+typedef WilsonImpl<vComplex,  SpFundamentalRepresentation, CoeffComplex > ZSpWilsonImplR; // Real.. whichever prec
+typedef WilsonImpl<vComplexF, SpFundamentalRepresentation, CoeffComplex > ZSpWilsonImplF; // Float
+typedef WilsonImpl<vComplexD, SpFundamentalRepresentation, CoeffComplex > ZSpWilsonImplD; // Double
+typedef WilsonImpl<vComplexD2, SpFundamentalRepresentation, CoeffComplex > ZSpWilsonImplD2; // Double
+
+
 typedef WilsonImpl<vComplex,  AdjointRepresentation, CoeffReal > WilsonAdjImplR;   // Real.. whichever prec
 typedef WilsonImpl<vComplexF, AdjointRepresentation, CoeffReal > WilsonAdjImplF;  // Float
 typedef WilsonImpl<vComplexD, AdjointRepresentation, CoeffReal > WilsonAdjImplD;  // Double

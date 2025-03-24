@@ -305,6 +305,10 @@ typedef DomainWallFermion<WilsonImplF> DomainWallFermionF;
 typedef DomainWallFermion<WilsonImplD> DomainWallFermionD;
 /* Doubled, double-precision Shamir-type domain wall fermion in the fundamental representation of \f$SU(N)\f$ */
 //typedef DomainWallFermion<WilsonImplD2> DomainWallFermionD2;
+/*! Single-precision Shamir-type domain wall fermion in the funamdental representation of \f$Sp(2n)\f$ */
+typedef DomainWallFermion<SpWilsonImplF> SpDomainWallFermionF;
+/*! Double-precision Shamir-type domain wall fermion in the funamdental representation of \f$Sp(2n)\f$ */
+typedef DomainWallFermion<SpWilsonImplD> SpDomainWallFermionD;
 
 /*! Single-precision Shamir-type domain wall fermion in the fundamental representation of \f$Sp(2n)\f$ */
 typedef DomainWallFermion<SpWilsonImplF> SpDomainWallFermionF;

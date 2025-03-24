@@ -38,6 +38,8 @@ COMPACT_WILSON_IMPL_LIST=" \
 
 ## Implementations to instantiate domain wall fermions for
 DWF_IMPL_LIST=" \
+	   SpWilsonImplF \
+	   SpWilsonImplD \
 	   WilsonImplF \
 	   WilsonImplD \
 	   lexWilsonImplF \
