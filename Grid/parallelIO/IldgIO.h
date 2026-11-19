@@ -24,6 +24,16 @@ See the full license in the file "LICENSE" in the top level distribution
 directory
 *************************************************************************************/
 /*  END LEGAL */
+
+/*! \file IldgIO.h
+ *  \brief Defines classes and functions for reading/writing [ILDG](https://hpc.desy.de/ildg) format lattices.
+ *  \details The International %Lattice Data %Grid (ILDG) defines a structured file format
+ *           for lattice gauge fields which encapsulates binary and meta data within a single file.
+             The binary part of an ILDG-format file is packaged using the LIME library.
+ *           This file contains the `IldgReader` and `IldgWriter` Classes alongside helper functions and classes.
+//! \remark The C-Lime library is required for ILDG and Scidac I/O functionality.
+ */
+
 #pragma once
 
 #ifdef HAVE_LIME
@@ -38,12 +48,13 @@ directory
 #include <sys/utsname.h>
 #include <unistd.h>
 
-//C-Lime is a must have for this functionality
 extern "C" {  
 #include "lime.h"
 }
 
+/// \cond DO_NOT_DOCUMENT
 NAMESPACE_BEGIN(Grid);
+/// \endcond
 
 #define GRID_FIELD_NORM "FieldNormMetaData"
 #define GRID_FIELD_NORM_CALC(FieldNormMetaData_, n2ck) \
@@ -51,9 +62,8 @@ NAMESPACE_BEGIN(Grid);
 #define GRID_FIELD_NORM_CHECK(FieldNormMetaData_, n2ck) \
 assert(GRID_FIELD_NORM_CALC(FieldNormMetaData_, n2ck) < 1.0e-5);
 
-  /////////////////////////////////
-  // Encode word types as strings
-  /////////////////////////////////
+/*! \name Encode word types as strings
+ * @{ */
  template<class word> inline std::string ScidacWordMnemonic(void){ return std::string("unknown"); }
  template<> inline std::string ScidacWordMnemonic<double>  (void){ return std::string("D"); }
  template<> inline std::string ScidacWordMnemonic<float>   (void){ return std::string("F"); }
@@ -61,10 +71,16 @@ assert(GRID_FIELD_NORM_CALC(FieldNormMetaData_, n2ck) < 1.0e-5);
  template<> inline std::string ScidacWordMnemonic<uint32_t>(void){ return std::string("U32_t"); }
  template<> inline std::string ScidacWordMnemonic< int64_t>(void){ return std::string("I64_t"); }
  template<> inline std::string ScidacWordMnemonic<uint64_t>(void){ return std::string("U64_t"); }
+/*! @} */
 
-  /////////////////////////////////////////
-  // Encode a generic tensor as a string
-  /////////////////////////////////////////
+/*!
+ *  Encode a generic tensor as a string
+ *  \param[in] colors
+ *  \param[in] spins
+ *  \param[in] typesize
+ *  \param[in] datacount
+ *  \return stream.str()
+ */
  template<class vobj> std::string ScidacRecordTypeString(int &colors, int &spins, int & typesize,int &datacount) { 
 
    typedef typename getPrecision<vobj>::real_scalar_type stype;
@@ -121,9 +137,15 @@ assert(GRID_FIELD_NORM_CALC(FieldNormMetaData_, n2ck) < 1.0e-5);
  };
 
 
- ////////////////////////////////////////////////////////////
- // Helper to fill out metadata
- ////////////////////////////////////////////////////////////
+/*!
+ * Helper for preparing Scidac format metadata.
+ * \param field Lattice object whose metadata we need
+ * \param header Object for holding Grid metadata
+ * \param _scidacFile   Scidac Private File structure for holding Scidac metadata
+ * \param _scidacRecord Scidac Private Record structure for holding Scidac metadata
+ *
+ * To generate the metadata:
+ */
 template<class vobj> void ScidacMetaData(Lattice<vobj> & field,
 					  FieldMetaData &header,
 					  scidacRecord & _scidacRecord,
@@ -131,19 +153,14 @@ template<class vobj> void ScidacMetaData(Lattice<vobj> & field,
  {
    typedef typename getPrecision<vobj>::real_scalar_type stype;
 
-   /////////////////////////////////////
-   // Pull Grid's metadata
-   /////////////////////////////////////
+   /// <ol>
+   /// <li> Pull Grid's metadata using PrepareMetaData()
    PrepareMetaData(field,header);
 
-   /////////////////////////////////////
-   // Scidac Private File structure
-   /////////////////////////////////////
+   /// <li> Set Scidac Private File structure using scidacFile()
    _scidacFile              = scidacFile(field.Grid());
 
-   /////////////////////////////////////
-   // Scidac Private Record structure
-   /////////////////////////////////////
+   /// <li> Set Scidac Private Record structure
    scidacRecord sr;
    sr.datatype   = ScidacRecordTypeString(field,sr.colors,sr.spins,sr.typesize,sr.datacount);
    sr.date       = header.creation_date;
@@ -151,13 +168,10 @@ template<class vobj> void ScidacMetaData(Lattice<vobj> & field,
    sr.recordtype = GRID_IO_FIELD;
 
    _scidacRecord = sr;
-
-   //   std::cout << GridLogMessage << "Build SciDAC datatype " <<sr.datatype<<std::endl;
+   /// </ol>
  }
- 
- ///////////////////////////////////////////////////////
- // Scidac checksum
- ///////////////////////////////////////////////////////
+
+  /*! \brief Verify data integrity by comparing Scidac checksums */
  static int scidacChecksumVerify(scidacChecksum &scidacChecksum_,uint32_t scidac_csuma,uint32_t scidac_csumb)
  {
    uint32_t scidac_checksuma = stoull(scidacChecksum_.suma,0,16);
@@ -173,22 +187,22 @@ template<class vobj> void ScidacMetaData(Lattice<vobj> & field,
    return 1;
  }
 
-////////////////////////////////////////////////////////////////////////////////////
+//////////////////////////////////////////////////////////////////////////////////
 // Lime, ILDG and Scidac I/O classes
 ////////////////////////////////////////////////////////////////////////////////////
+
+/*! \brief Read a generic lattice with C-LIME
+ *
+ *  \note the use of `limeReaderBytes(LimeR)` to get the size of a lime record
+ *  \todo format for RNG? Now just binary out instead */
 class GridLimeReader : public BinaryIO {
  public:
-   ///////////////////////////////////////////////////
-   // FIXME: format for RNG? Now just binary out instead
-   ///////////////////////////////////////////////////
 
    FILE       *File;
    LimeReader *LimeR;
    std::string filename;
 
-   /////////////////////////////////////////////
-   // Open the file
-   /////////////////////////////////////////////
+   /*!\brief  Open the file */
    void open(const std::string &_filename) 
    {
      filename= _filename;
@@ -200,17 +214,22 @@ class GridLimeReader : public BinaryIO {
      }
      LimeR = limeCreateReader(File);
    }
-   /////////////////////////////////////////////
-   // Close the file
-   /////////////////////////////////////////////
+   /*! \brief Close the file */
    void close(void){
      fclose(File);
      //     limeDestroyReader(LimeR);
    }
 
-  ////////////////////////////////////////////
-  // Read a generic lattice field and verify checksum
-  ////////////////////////////////////////////
+  /*! \brief Read a generic lattice field and verify checksum
+   *  \param[in] field Lattice object into which data is read
+   *  \param[in] record_name "ildg-binary-data" for the binary record per the spec
+   *  \param[in] control whether MPI I/O or `std::ifstream` used to read binary data
+   *  \remark `PayloadSize` _must_ match `file_bytes`
+   *
+   *  Two checks are performed:
+   *    -# Scidac checksum of `field` is computed and compared to metadata record
+   *    -# Norm squared of `field` is computed and compared to metadata record
+   */
   template<class vobj>
   void readLimeLatticeBinaryObject(Lattice<vobj> &field,std::string record_name,int control=BINARYIO_LEXICOGRAPHIC|BINARYIO_AGGREGATE)
   {
@@ -239,7 +258,7 @@ class GridLimeReader : public BinaryIO {
 	//	std::cout << "R Payload expected " <<PayloadSize<<std::endl;
 	//	std::cout << "R file size " <<file_bytes <<std::endl;
 
-	assert(PayloadSize == file_bytes);// Must match or user error
+	assert(PayloadSize == file_bytes);
 
 	uint64_t offset= ftello(File);
 	//	std::cout << " ReadLatticeObject from offset "<<offset << std::endl;
@@ -267,6 +286,10 @@ class GridLimeReader : public BinaryIO {
       }
     }
   }
+  /*!
+   *  Retrieve checksum and norm metadata by reading the lime records
+   *  `SCIDAC_CHECKSUM` and `GRID_FIELD_NORM` respectively.
+   */
   void readScidacChecksum(scidacChecksum     &scidacChecksum_,
 			  FieldNormMetaData  &FieldNormMetaData_)
   {
@@ -291,16 +314,14 @@ class GridLimeReader : public BinaryIO {
     }
     GRID_ASSERT(0);
   }
-  ////////////////////////////////////////////
-  // Read a generic serialisable object
-  ////////////////////////////////////////////
+  /*! \brief Read a generic serialisable object */
   void readLimeObject(std::string &xmlstring,std::string record_name)
   {
-    // should this be a do while; can we miss a first record??
+    /// \remark should the `while` loop be a `do while`? can we miss a first record?
     while ( limeReaderNextRecord(LimeR) == LIME_SUCCESS ) { 
 
       //      std::cout << GridLogMessage<< " readLimeObject seeking "<< record_name <<" found record :" <<limeReaderType(LimeR) <<std::endl;
-      uint64_t nbytes = limeReaderBytes(LimeR);//size of this record (configuration)
+      uint64_t nbytes = limeReaderBytes(LimeR);
 
       if ( !strncmp(limeReaderType(LimeR), record_name.c_str(),strlen(record_name.c_str()) )  ) {
 
@@ -316,7 +337,10 @@ class GridLimeReader : public BinaryIO {
     }  
     GRID_ASSERT(0);
   }
-
+  /*!
+   * \brief Read a generic serialisable object,
+   *        normally of type Grid::Serializable
+   */
   template<class serialisable_object>
   void readLimeObject(serialisable_object &object,std::string object_name,std::string record_name)
   {
@@ -328,15 +352,14 @@ class GridLimeReader : public BinaryIO {
   }
 };
 
+/*!
+ * \brief Write a generic lattice with C-LIME
+ */
 class GridLimeWriter : public BinaryIO 
 {
  public:
-
-   ///////////////////////////////////////////////////
-   // FIXME: format for RNG? Now just binary out instead
-   // FIXME: collective calls or not ?
-   //      : must know if I am the I/O boss
-   ///////////////////////////////////////////////////
+   /*! \todo format for RNG? Now just binary out instead
+    *  \todo collective calls or not ? must know if I am the I/O boss */
    FILE       *File;
    LimeWriter *LimeW;
    std::string filename;
@@ -360,9 +383,10 @@ class GridLimeWriter : public BinaryIO
      }
      //  limeDestroyWriter(LimeW);
    }
-  ///////////////////////////////////////////////////////
-  // Lime utility functions
-  ///////////////////////////////////////////////////////
+  /// \name Lime utility functions
+  /// @{
+
+  /// \brief Create the LIME header for a record to be written
   int createLimeRecordHeader(std::string message, int MB, int ME, size_t PayloadSize)
   {
     if ( boss_node ) {
@@ -373,9 +397,7 @@ class GridLimeWriter : public BinaryIO
     }
     return LIME_SUCCESS;
   }
-  ////////////////////////////////////////////
-  // Write a generic serialisable object
-  ////////////////////////////////////////////
+  /// \brief Write an already-constructed XML object
   void writeLimeObject(int MB,int ME,XmlWriter &writer,std::string object_name,std::string record_name)
   {
     if ( boss_node ) {
@@ -394,7 +416,7 @@ class GridLimeWriter : public BinaryIO
       limeDestroyHeader(h);
     }
   }
-
+  /// \brief Write a generic serialisable object
   template<class serialisable_object>
   void writeLimeObject(int MB,int ME,serialisable_object &object,std::string object_name,std::string record_name, const unsigned int scientificPrec = 0)
   {
@@ -408,36 +430,34 @@ class GridLimeWriter : public BinaryIO
     write(WR,object_name,object);
     writeLimeObject(MB, ME, WR, object_name, record_name);
   }
-  ////////////////////////////////////////////////////
-  // Write a generic lattice field and csum
-  // This routine is Collectively called by all nodes
-  // in communicator used by the field.Grid()
-  ////////////////////////////////////////////////////
+  /*! @} */
+
+  /*!
+   * \brief Write a generic lattice field and csum
+   *
+   *  This routine is _collectively_ called by all nodes
+   *  in communicator used by `field.Grid()`
+   */
   template<class vobj>
   void writeLimeLatticeBinaryObject(Lattice<vobj> &field,std::string record_name,int control=BINARYIO_LEXICOGRAPHIC|BINARYIO_AGGREGATE)
   {
-    ////////////////////////////////////////////////////////////////////
-    // NB: FILE and iostream are jointly writing disjoint sequences in the
-    // the same file through different file handles (integer units).
-    // 
-    // These are both buffered, so why I think this code is right is as follows.
-    //
-    // i)  write record header to FILE *File, telegraphing the size; flush
-    // ii) ftello reads the offset from FILE *File . 
-    // iii) iostream / MPI Open independently seek this offset. Write sequence direct to disk.
-    //      Closes iostream and flushes.
-    // iv) fseek on FILE * to end of this disjoint section.
-    //  v) Continue writing scidac record.
-    ////////////////////////////////////////////////////////////////////
-    
+    /*!
+     * \note `FILE` and `iostream` are jointly writing disjoint sequences in the
+     * the same file through different file handles (integer units).
+     * These are both buffered, so why I think this code is right is as follows.
+     * -# write record header to FILE *File, telegraphing the size; flush
+     * -# ftello reads the offset from FILE *File.
+     * -# iostream / MPI Open independently seek this offset. Write sequence direct to disk.
+     *    Closes iostream and flushes.
+     * -# fseek on FILE * to end of this disjoint section.
+     * -# Continue writing scidac record.
+     */
     GridBase *grid = field.Grid();
     GRID_ASSERT(boss_node == field.Grid()->IsBoss() );
 
     FieldNormMetaData FNMD; FNMD.norm2 = norm2(field);
 
-    ////////////////////////////////////////////
-    // Create record header
-    ////////////////////////////////////////////
+    /// - Create a record header with `creatLimeRecordHeader`
     typedef typename vobj::scalar_object sobj;
     int err;
     uint32_t nersc_csum,scidac_csuma,scidac_csumb;
@@ -451,42 +471,32 @@ class GridLimeWriter : public BinaryIO
     //    std::cout << "W Gsites "           <<field.Grid()->_gsites<<std::endl;
     //    std::cout << "W Payload expected " <<PayloadSize<<std::endl;
 
-    ////////////////////////////////////////////////
-    // Check all nodes agree on file position
-    ////////////////////////////////////////////////
+    /// - Check all nodes agree on file position with `grid->Broadcast()`
     uint64_t offset1;
     if ( boss_node ) {
       offset1 = ftello(File);    
     }
     grid->Broadcast(0,(void *)&offset1,sizeof(offset1));
 
-    ///////////////////////////////////////////
-    // The above is collective. Write by other means into the binary record
-    ///////////////////////////////////////////
+    /// - The above is collective. Write by other means into the binary record
     std::string format = getFormatString<vobj>();
     BinarySimpleMunger<sobj,sobj> munge;
     BinaryIO::writeLatticeObject<vobj,sobj>(field, filename, munge, offset1, format,nersc_csum,scidac_csuma,scidac_csumb,control);
 
-    ///////////////////////////////////////////
-    // Wind forward and close the record
-    ///////////////////////////////////////////
+    /// - Wind forward with `fseek` before closing the record
     if ( boss_node ) {
       fseek(File,0,SEEK_END);             
       uint64_t offset2 = ftello(File);     //    std::cout << " now at offset "<<offset2 << std::endl;
       GRID_ASSERT( (offset2-offset1) == PayloadSize);
     }
 
-    /////////////////////////////////////////////////////////////
-    // Check MPI-2 I/O did what we expect to file
-    /////////////////////////////////////////////////////////////
+    /// - Check MPI-2 I/O did what we expect to file
 
     if ( boss_node ) { 
       err=limeWriterCloseRecord(LimeW);  GRID_ASSERT(err>=0);
     }
-    ////////////////////////////////////////
-    // Write checksum element, propagaing forward from the BinaryIO
-    // Always pair a checksum with a binary object, and close message
-    ////////////////////////////////////////
+    /*! - Write checksum element, propagating forward from the BinaryIO.
+     *    Always pair a checksum with a binary object, and close message */
     scidacChecksum checksum;
     std::stringstream streama; streama << std::hex << scidac_csuma;
     std::stringstream streamb; streamb << std::hex << scidac_csumb;
@@ -499,6 +509,7 @@ class GridLimeWriter : public BinaryIO
   }
 };
 
+/*! \brief Write a Scidac lattice */
 class ScidacWriter : public GridLimeWriter {
  public:
 
@@ -513,9 +524,7 @@ class ScidacWriter : public GridLimeWriter {
       writeLimeObject(0,1,_userFile,_userFile.SerialisableClassName(),std::string(SCIDAC_FILE_XML));
     }
   }
-  ////////////////////////////////////////////////
-  // Write generic lattice field in scidac format
-  ////////////////////////////////////////////////
+  /// \brief Write a generic lattice field in scidac format
   template <class vobj, class userRecord>
   void writeScidacFieldRecord(Lattice<vobj> &field,userRecord _userRecord,
                               const unsigned int recordScientificPrec = 0,
@@ -523,32 +532,36 @@ class ScidacWriter : public GridLimeWriter {
   {
     GridBase * grid = field.Grid();
 
-    ////////////////////////////////////////
-    // fill the Grid header
-    ////////////////////////////////////////
+    /// - Fill the Grid header with metadata
     FieldMetaData header;
     scidacRecord  _scidacRecord;
     scidacFile    _scidacFile;
 
     ScidacMetaData(field,header,_scidacRecord,_scidacFile);
 
-    //////////////////////////////////////////////
-    // Fill the Lime file record by record
-    //////////////////////////////////////////////
+    /*! - Fill the Lime file record by record
+     *    starting with `FieldMetaData` and ending with the
+     *    binary data and the checksum
+     * \note The Scidac metadata records are written only by a single MPI rank.
+     *       The binary record is written with a collective call.
+     */
     if ( this->boss_node ) {
       writeLimeObject(1,0,header ,std::string("FieldMetaData"),std::string(GRID_FORMAT)); // Open message 
       writeLimeObject(0,0,_userRecord,_userRecord.SerialisableClassName(),std::string(SCIDAC_RECORD_XML), recordScientificPrec);
       writeLimeObject(0,0,_scidacRecord,_scidacRecord.SerialisableClassName(),std::string(SCIDAC_PRIVATE_RECORD_XML));
     }
-    // Collective call
     writeLimeLatticeBinaryObject(field,std::string(ILDG_BINARY_DATA),control);      // Closes message with checksum
   }
 };
 
-
+/*! \brief Read a Scidac lattice. */
 class ScidacReader : public GridLimeReader {
  public:
 
+  /*! Read Scidac file metadata from lime records:
+   *         - `SCIDAC_PRIVATE_FILE_XML`
+   *         - `SCIDAC_FILE_XML`
+   */
    template<class SerialisableUserFile>
    void readScidacFileRecord(GridBase *grid,SerialisableUserFile &_userFile)
    {
@@ -556,9 +569,7 @@ class ScidacReader : public GridLimeReader {
      readLimeObject(_scidacFile,_scidacFile.SerialisableClassName(),std::string(SCIDAC_PRIVATE_FILE_XML));
      readLimeObject(_userFile,_userFile.SerialisableClassName(),std::string(SCIDAC_FILE_XML));
    }
-  ////////////////////////////////////////////////
-  // Write generic lattice field in scidac format
-  ////////////////////////////////////////////////
+  /// \brief Read the Scidac field and field metadata
   template <class vobj, class userRecord>
   void readScidacFieldRecord(Lattice<vobj> &field,userRecord &_userRecord,
 			     int control=BINARYIO_LEXICOGRAPHIC|BINARYIO_AGGREGATE) 
@@ -566,27 +577,24 @@ class ScidacReader : public GridLimeReader {
     typedef typename vobj::scalar_object sobj;
     GridBase * grid = field.Grid();
 
-    ////////////////////////////////////////
-    // fill the Grid header
-    ////////////////////////////////////////
+    /// - Fill the Grid header
     FieldMetaData header;
     scidacRecord  _scidacRecord;
     scidacFile    _scidacFile;
 
-    //////////////////////////////////////////////
-    // Fill the Lime file record by record
-    //////////////////////////////////////////////
+    /// - Read the Lime file record by record
     readLimeObject(header ,std::string("FieldMetaData"),std::string(GRID_FORMAT)); // Open message 
     readLimeObject(_userRecord,_userRecord.SerialisableClassName(),std::string(SCIDAC_RECORD_XML));
     readLimeObject(_scidacRecord,_scidacRecord.SerialisableClassName(),std::string(SCIDAC_PRIVATE_RECORD_XML));
     readLimeLatticeBinaryObject(field,std::string(ILDG_BINARY_DATA),control);
   }
+  /// \brief skip the "ildg-binary-data" record
   void skipPastBinaryRecord(void) {
     std::string rec_name(ILDG_BINARY_DATA);
     while ( limeReaderNextRecord(LimeR) == LIME_SUCCESS ) { 
       if ( !strncmp(limeReaderType(LimeR), rec_name.c_str(),strlen(rec_name.c_str()) )  ) {
-  // in principle should do the line below, but that breaks backard compatibility with old data
-  // skipPastObjectRecord(std::string(GRID_FIELD_NORM));
+  /*! \remark in principle should do `skipPastObjectRecord(std::string(GRID_FIELD_NORM));`,
+   *          but that breaks backwards compatibility with old data */
 	skipPastObjectRecord(std::string(SCIDAC_CHECKSUM));
 	return;
       }
@@ -607,15 +615,13 @@ class ScidacReader : public GridLimeReader {
   }
 };
 
-
+/*! \brief Write an ILDG lattice. */
 class IldgWriter : public ScidacWriter {
  public:
   
   IldgWriter(bool isboss) : ScidacWriter(isboss) {};
 
-  ///////////////////////////////////
-  // A little helper
-  ///////////////////////////////////
+  /// \brief helper function for writing Logical File Name after binary data
   void writeLimeIldgLFN(std::string &LFN)
   {
     uint64_t PayloadSize = LFN.size();
@@ -625,11 +631,17 @@ class IldgWriter : public ScidacWriter {
     err=limeWriterCloseRecord(LimeW); GRID_ASSERT(err>=0);
   }
 
-  ////////////////////////////////////////////////////////////////
-  // Special ILDG operations ; gauge configs only.
-  // Don't require scidac records EXCEPT checksum
-  // Use Grid MetaData object if present.
-  ////////////////////////////////////////////////////////////////
+/*! Special ILDG operations, gauge configs _only_.
+ * Don't require scidac records EXCEPT checksum.
+ * Use Grid MetaData object if present.
+ * \tparam stats Gauge Implementation and Boundary Conditions
+ * \tparam FloatingPointFormat
+
+ * \param[in] Umu LatticeGaugeField to be written to disk
+ * \param[in] sequence markov chain position
+ * \param[in] LFN Logical File Name (identifier)
+ * \param[in] description Collaboration name or some other metadata
+ */
   template <class stats = PeriodicGaugeStatistics>
   void writeConfiguration(Lattice<vLorentzColourMatrixD > &Umu,int sequence,std::string LFN,std::string description) 
   {
@@ -638,9 +650,7 @@ class IldgWriter : public ScidacWriter {
     typedef vLorentzColourMatrixD vobj;
     typedef typename vobj::scalar_object sobj;
 
-    ////////////////////////////////////////
-    // fill the Grid header
-    ////////////////////////////////////////
+    /// - Fill the Grid header
     FieldMetaData header;
     scidacRecord  _scidacRecord;
     scidacFile    _scidacFile;
@@ -659,14 +669,12 @@ class IldgWriter : public ScidacWriter {
     GRID_ASSERT ( (format == std::string("IEEE32BIG"))  
            ||(format == std::string("IEEE64BIG")) );
 
-    //////////////////////////////////////////////////////
-    // Fill ILDG header data struct
-    //////////////////////////////////////////////////////
+    /// - Fill ILDG header data struct
     ildgFormat ildgfmt ;
     const std::string stNC = std::to_string( Nc ) ;
     ildgfmt.field          = std::string("su"+stNC+"gauge");
 
-    if ( format == std::string("IEEE32BIG") ) { 
+    if ( format == std::string("IEEE32BIG") ) {
       ildgfmt.precision = 32;
     } else { 
       ildgfmt.precision = 64;
@@ -679,24 +687,17 @@ class IldgWriter : public ScidacWriter {
     GRID_ASSERT(header.nd==4);
     GRID_ASSERT(header.nd==header.dimension.size());
 
-    //////////////////////////////////////////////////////////////////////////////
-    // Field norm tests
-    //////////////////////////////////////////////////////////////////////////////
+    /// - Field norm tests
     FieldNormMetaData FieldNormMetaData_;
     FieldNormMetaData_.norm2 = norm2(Umu);
 
-    //////////////////////////////////////////////////////////////////////////////
-    // Fill the USQCD info field
-    //////////////////////////////////////////////////////////////////////////////
+    /// - Fill the USQCD info field
     usqcdInfo info;
     info.version=1.0;
     info.plaq   = header.plaquette;
     info.linktr = header.link_trace;
 
-    //    std::cout << GridLogMessage << " Writing config; IldgIO n2 "<< FieldNormMetaData_.norm2<<std::endl;
-    //////////////////////////////////////////////
-    // Fill the Lime file record by record
-    //////////////////////////////////////////////
+    /// - Fill the Lime file record by record
     writeLimeObject(1,0,header ,std::string("FieldMetaData"),std::string(GRID_FORMAT)); // Open message 
     writeLimeObject(0,0,FieldNormMetaData_,FieldNormMetaData_.SerialisableClassName(),std::string(GRID_FIELD_NORM));
     writeLimeObject(0,0,_scidacFile,_scidacFile.SerialisableClassName(),std::string(SCIDAC_PRIVATE_FILE_XML));
@@ -710,16 +711,27 @@ class IldgWriter : public ScidacWriter {
   }
 };
 
+/*! \brief Read an ILDG lattice. */
 class IldgReader : public GridLimeReader {
  public:
 
-  ////////////////////////////////////////////////////////////////
-  // Read either Grid/SciDAC/ILDG configuration
-  // Don't require scidac records EXCEPT checksum
-  // Use Grid MetaData object if present.
-  // Else use ILDG MetaData object if present.
-  // Else use SciDAC MetaData object if present.
-  ////////////////////////////////////////////////////////////////
+  /*!
+   * \brief Read either Grid/SciDAC/ILDG configuration
+   * Don't require scidac records EXCEPT checksum
+   * Use Grid MetaData object if present.
+   * Else use ILDG MetaData object if present.
+   * Else use SciDAC MetaData object if present.
+   * \tparam stats Gauge implementation/Boundary Conditions
+   * \tparam unique_su Choose reconstruction method when reading reduced SU fields
+   * \param[in] Umu Lattice object to be read into
+   * \param[in] FieldMetaData_ Object to store parsed metadata
+   *
+   * \remark Loop over all records:
+   *           - Order is poorly guaranteed except ILDG header preceeds binary section.
+   *           - Run like an event loop.
+   *           - Impose trust hierarchy. Grid takes precedence & look for ILDG, and failing that Scidac.
+   *           - Insist on Scidac checksum record.
+   */
   template <class stats = PeriodicGaugeStatistics>
   void readConfiguration(Lattice<vLorentzColourMatrixD> &Umu, FieldMetaData &FieldMetaData_) {
 
@@ -736,14 +748,14 @@ class IldgReader : public GridLimeReader {
 
     GRID_ASSERT(dims.size()==4);
 
-    // Metadata holders
+    /// - Metadata holders (ildgFormat etc.)
     ildgFormat     ildgFormat_    ;
     std::string    ildgLFN_       ;
     scidacChecksum scidacChecksum_; 
     usqcdInfo      usqcdInfo_     ;
     FieldNormMetaData FieldNormMetaData_;
 
-    // track what we read from file
+    /// - track what we read from file
     int found_ildgFormat    =0;
     int found_ildgLFN       =0;
     int found_scidacChecksum=0;
@@ -758,22 +770,11 @@ class IldgReader : public GridLimeReader {
     // Binary format
     std::string format;
 
-    //////////////////////////////////////////////////////////////////////////
-    // Loop over all records
-    // -- Order is poorly guaranteed except ILDG header preceeds binary section.
-    // -- Run like an event loop.
-    // -- Impose trust hierarchy. Grid takes precedence & look for ILDG, and failing
-    //    that Scidac. 
-    // -- Insist on Scidac checksum record.
-    //////////////////////////////////////////////////////////////////////////
-
     while ( limeReaderNextRecord(LimeR) == LIME_SUCCESS ) { 
 
       uint64_t nbytes = limeReaderBytes(LimeR);//size of this record (configuration)
       
-      //////////////////////////////////////////////////////////////////
-      // If not BINARY_DATA read a string and parse
-      //////////////////////////////////////////////////////////////////
+      /// - If not BINARY_DATA read a string and parse
       if ( strncmp(limeReaderType(LimeR), ILDG_BINARY_DATA,strlen(ILDG_BINARY_DATA) )  ) {
 	
 	// Copy out the string
@@ -781,9 +782,7 @@ class IldgReader : public GridLimeReader {
 	limeReaderReadData((void *)&xmlc[0], &nbytes, LimeR);    
 	//	std::cout << GridLogMessage<< "Non binary record :" <<limeReaderType(LimeR) <<std::endl; //<<"\n"<<(&xmlc[0])<<std::endl;
 
-	//////////////////////////////////
-	// ILDG format record
-
+	/// - ILDG format record
 	std::string xmlstring(&xmlc[0]);
 	if ( !strncmp(limeReaderType(LimeR), ILDG_FORMAT,strlen(ILDG_FORMAT)) ) { 
 
@@ -862,16 +861,15 @@ class IldgReader : public GridLimeReader {
 
     }
 
-    //////////////////////////////////////////////////////
-    // Minimally must find binary segment and checksum
-    // Since this is an ILDG reader require ILDG format
-    //////////////////////////////////////////////////////
+    /*!
+     * - Minimally must find binary segment and checksum
+     *   Since this is an ILDG reader require ILDG format */
     GRID_ASSERT(found_ildgLFN);
     GRID_ASSERT(found_ildgBinary);
     GRID_ASSERT(found_ildgFormat);
     GRID_ASSERT(found_scidacChecksum);
 
-    // Must find something with the lattice dimensions
+    /// - Must find something with the lattice dimensions
     GRID_ASSERT(found_FieldMetaData||found_ildgFormat);
 
     if ( found_FieldMetaData ) {
@@ -884,9 +882,7 @@ class IldgReader : public GridLimeReader {
       const std::string stNC = std::to_string( Nc ) ;
       GRID_ASSERT ( ildgFormat_.field == std::string("su"+stNC+"gauge") );
 
-      ///////////////////////////////////////////////////////////////////////////////////////
-      // Populate our Grid metadata as best we can
-      ///////////////////////////////////////////////////////////////////////////////////////
+      /// - Populate Grid metadata as best we can
 
       std::ostringstream vers; vers << ildgFormat_.version;
       FieldMetaData_.hdr_version = vers.str();
@@ -913,9 +909,7 @@ class IldgReader : public GridLimeReader {
       }
     }
 
-    ////////////////////////////////////////////////////////////
-    // Really really want to mandate a scidac checksum
-    ////////////////////////////////////////////////////////////
+    /// - Really really want to mandate a scidac checksum
     if ( found_FieldNormMetaData ) { 
       RealD nn = norm2(Umu);
       GRID_FIELD_NORM_CHECK(FieldNormMetaData_,nn);
@@ -946,9 +940,9 @@ class IldgReader : public GridLimeReader {
   }
  };
 
+/// \cond DO_NOT_DOCUMENT
 NAMESPACE_END(Grid);
-
+/// \endcond
 
 //HAVE_LIME
 #endif
-

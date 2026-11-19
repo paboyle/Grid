@@ -26,6 +26,16 @@
     See the full license in the file "LICENSE" in the top level distribution directory
     *************************************************************************************/
     /*  END LEGAL */
+
+/*! \file  BinaryIO.h
+ *  \anchor binaryio_h
+ *  \brief Defines classes and functions to read and write binary lattice data.
+ *
+ *  Read or Write distributed lexico array of ANY object to a specific
+ *  location in file.
+ *
+ */
+
 #pragma once
 
 #if defined(GRID_COMMS_MPI) || defined(GRID_COMMS_MPI3) || defined(GRID_COMMS_MPIT) 
@@ -42,15 +52,16 @@
 #include <sys/stat.h>
 #include <algorithm>
 
+/// \cond DO_NOT_DOCUMENT
 NAMESPACE_BEGIN(Grid);
+/// \endcond
 
-/////////////////////////////////////////////////////////////////////////////////
-// Byte reversal garbage
-/////////////////////////////////////////////////////////////////////////////////
+/// \brief Byte reversal garbage
 inline uint32_t byte_reverse32(uint32_t f) { 
       f = ((f&0xFF)<<24) | ((f&0xFF00)<<8) | ((f&0xFF0000)>>8) | ((f&0xFF000000UL)>>24) ; 
       return f;
 }
+/// \brief Byte reversal garbage
 inline uint64_t byte_reverse64(uint64_t f) { 
   uint64_t g;
   g = ((f&0xFF)<<24) | ((f&0xFF00)<<8) | ((f&0xFF0000)>>8) | ((f&0xFF000000UL)>>24) ; 
@@ -68,16 +79,16 @@ inline uint64_t Grid_ntohll(uint64_t A) {
 }
 #endif
 
-// A little helper
+//! \brief A little helper
 inline void removeWhitespace(std::string &key)
 {
   key.erase(std::remove_if(key.begin(), key.end(), ::isspace),key.end());
 }
 
-///////////////////////////////////////////////////////////////////////////////////////////////////
-// Static class holding the parallel IO code
-// Could just use a namespace
-///////////////////////////////////////////////////////////////////////////////////////////////////
+/*!
+ * \brief Static class holding the parallel IO objects/methods.
+ * \remark Could just use a namespace?
+ */
 class BinaryIO {
  public:
   struct IoPerf
@@ -90,10 +101,7 @@ class BinaryIO {
   static int latticeWriteMaxRetry;
   static uint64_t aggregateTargetBytes;
 
-  /////////////////////////////////////////////////////////////////////////////
-  // more byte manipulation helpers
-  /////////////////////////////////////////////////////////////////////////////
-
+  /// \brief more byte manipulation helpers
   template<class vobj> static inline void Uint32Checksum(Lattice<vobj> &lat,uint32_t &nersc_csum)
   {
     typedef typename vobj::scalar_object sobj;
@@ -137,7 +145,10 @@ class BinaryIO {
       }
     }
   }
-
+	/*! \brief Compute Scidac checksum.
+	 *  \remark Scidac csum is rather more heavyweight
+	 *  \todo 128^3 x 256 x 16 will overflow.
+	 */
   template<class fobj> static inline void ScidacChecksum(GridBase *grid,std::vector<fobj> &fbuf,uint32_t &scidac_csuma,uint32_t &scidac_csumb)
   {
     int nd = grid->_ndimension;
@@ -162,11 +173,6 @@ class BinaryIO {
 
 	uint32_t * site_buf = (uint32_t *)&fbuf[local_site];
 
-	/* 
-	 * Scidac csum  is rather more heavyweight
-	 * FIXME -- 128^3 x 256 x 16 will overflow.
-	 */
-	
 	int64_t global_site;
 
 	Lexicographic::CoorFromIndex(coor,local_site,local_vol);
@@ -195,7 +201,7 @@ class BinaryIO {
     }
   }
 
-  // Network is big endian
+  /// \remark Network is big endian
   static inline void htobe32_v(void *file_object,uint32_t bytes){ be32toh_v(file_object,bytes);} 
   static inline void htobe64_v(void *file_object,uint32_t bytes){ be64toh_v(file_object,bytes);} 
   static inline void htole32_v(void *file_object,uint32_t bytes){ le32toh_v(file_object,bytes);} 
@@ -209,7 +215,7 @@ class BinaryIO {
       f[i] = ntohl(f[i]);
     });
   }
-  // LE must Swap and switch to host
+  /// \remark LE must Swap and switch to host
   static inline void le32toh_v(void *file_object,uint64_t bytes)
   {
     uint32_t *fp = (uint32_t *)file_object;
@@ -224,7 +230,7 @@ class BinaryIO {
     });
   }
 
-  // BE is same as network
+  /// \remark BE is same as network
   static inline void be64toh_v(void *file_object,uint64_t bytes)
   {
     uint64_t * f = (uint64_t *)file_object;
@@ -234,7 +240,7 @@ class BinaryIO {
     });
   }
   
-  // LE must swap and switch;
+  /// \remark LE must Swap and switch to host
   static inline void le64toh_v(void *file_object,uint64_t bytes)
   {
     uint64_t *fp = (uint64_t *)file_object;
@@ -250,10 +256,6 @@ class BinaryIO {
       fp[i] = Grid_ntohll(g);
     });
   }
-  /////////////////////////////////////////////////////////////////////////////
-  // Real action:
-  // Read or Write distributed lexico array of ANY object to a specific location in file 
-  //////////////////////////////////////////////////////////////////////////////////////
 
   static const int BINARYIO_AGGREGATE     = 0x20;
   static const int BINARYIO_MASTER_APPEND = 0x10;
@@ -262,8 +264,8 @@ class BinaryIO {
   static const int BINARYIO_READ          = 0x02;
   static const int BINARYIO_WRITE         = 0x01;
 
-  // Single point of control for the aggregated path. Setting
-  // GRID_BINARYIO_NOAGGREGATE falls back to plain lexicographic I/O.
+  /*! \brief Single point of control for the aggregated path.
+   * Setting GRID_BINARYIO_NOAGGREGATE falls back to plain lexicographic I/O. */
   static int DefaultControl(void)
   {
     //    static int ctrl = getenv("GRID_BINARYIO_NOAGGREGATE")
@@ -274,37 +276,36 @@ class BinaryIO {
   }
 
 #ifdef USE_MPI_IO
-  /////////////////////////////////////////////////////////////////////////////
-  // Aggregation: self controlled transposition onto an I/O friendly layout.
-  //
-  // Under BINARYIO_LEXICOGRAPHIC the subarray file view handed to MPI-IO has
-  // contiguous runs of only lLattice[0]*sizeof(fobj) bytes -- a few KB for
-  // typical local volumes. Rather than rely on collective buffering to repair
-  // that, redistribute the payload ourselves so every rank owns a contiguous
-  // range of the global lexicographic site ordering, then issue large plain
-  // contiguous writes.
-  //
-  // "Un-splitting" the nunsplit fastest dimensions means the row of ranks
-  // sharing the remaining process coordinates collectively owns whole global
-  // hyperplanes. All data movement is then confined to that row communicator.
-  // Every rank still owns exactly lSites() sites afterwards, so the exchange is
-  // a pure permutation and needs no divisibility condition on the process grid.
-  /////////////////////////////////////////////////////////////////////////////
+  /*! \brief Aggregation: self controlled transposition onto an I/O friendly layout.
+   *
+   * Under BINARYIO_LEXICOGRAPHIC the subarray file view handed to MPI-IO has
+   * contiguous runs of only lLattice[0]*sizeof(fobj) bytes -- a few KB for
+   * typical local volumes. Rather than rely on collective buffering to repair
+   * that, redistribute the payload ourselves so every rank owns a contiguous
+   * range of the global lexicographic site ordering, then issue large plain
+   * contiguous writes.
+   *
+   * "Un-splitting" the nunsplit fastest dimensions means the row of ranks
+   * sharing the remaining process coordinates collectively owns whole global
+   * hyperplanes. All data movement is then confined to that row communicator.
+   * Every rank still owns exactly lSites() sites afterwards, so the exchange is
+   * a pure permutation and needs no divisibility condition on the process grid. */
   struct AggregationPlan {
-    int      nunsplit{0};  // number of fastest dimensions un-split
-    int      rowsize{0};   // ranks in the aggregation (row) communicator
-    int      rowrank{0};   // our logical (lexicographic) index within the row
-    uint64_t lsites{0};    // sites per rank -- invariant under the permutation
-    uint64_t chunk{0};     // sites in one globally contiguous run owned by the row
+    int      nunsplit{0};  ///< number of fastest dimensions un-split
+    int      rowsize{0};   ///< ranks in the aggregation (row) communicator
+    int      rowrank{0};   ///< our logical (lexicographic) index within the row
+    uint64_t lsites{0};    ///< sites per rank -- invariant under the permutation
+    uint64_t chunk{0};     ///< sites in one globally contiguous run owned by the row
+    /// counts and displacements are indexed by rank within rowcomm
     std::unique_ptr<CartesianCommunicator> rowcomm;
-    // counts and displacements are indexed by rank within rowcomm
     std::vector<int>      sendcounts, senddispls, recvcounts, recvdispls;
-    std::vector<uint64_t> scatter;     // recv slot -> slot in the aggregated buffer
-    std::vector<uint64_t> extentGsite; // global lex site index of extent start
-    std::vector<uint64_t> extentLocal; // offset of extent within aggregated buffer
-    std::vector<uint64_t> extentSites; // sites in this extent
+    std::vector<uint64_t> scatter;     ///< recv slot -> slot in the aggregated buffer
+    std::vector<uint64_t> extentGsite; ///< global lex site index of extent start
+    std::vector<uint64_t> extentLocal; ///< offset of extent within aggregated buffer
+    std::vector<uint64_t> extentSites; ///< sites in this extent
   };
 
+  /*! \brief Build the set of permutations to create contiguous arrays to write to disk. */
   static inline void BuildAggregationPlan(GridBase *grid,uint64_t fobjSize,AggregationPlan &p)
   {
     int ndim           = grid->Dimensions();
@@ -317,13 +318,11 @@ class BinaryIO {
     uint64_t lsites = grid->lSites();
     p.lsites = lsites;
 
-    //////////////////////////////////////////////////////////////////////////
-    // Un-splitting dims 0..k-1 gives the row a contiguous run of
-    //     chunk(k) = prod_{d<k} gLattice[d] * lLattice[k]
-    // sites, and each rank writes extents of min(chunk,lsites). Take the
-    // smallest k that reaches the target so we disturb as few dimensions --
-    // and move as little data -- as possible.
-    //////////////////////////////////////////////////////////////////////////
+    /*! - Un-splitting dims 0..k-1 gives the row a contiguous run of
+     *        chunk(k) = prod_{d<k} gLattice[d] * lLattice[k]
+     *    sites, and each rank writes extents of min(chunk,lsites). Take the
+     *    smallest k that reaches the target so we disturb as few dimensions --
+     *    and move as little data -- as possible. */
     int k = ndim-1;
     for(int trial=1; trial<ndim; trial++){
       uint64_t chunk = lLattice[trial];
@@ -332,11 +331,9 @@ class BinaryIO {
     }
     p.nunsplit = k;
 
-    //////////////////////////////////////////////////////////////////////////
-    // The box the row collectively owns, expressed in global coordinates.
-    // Restricting the global lexicographic order to this box preserves the
-    // ordering, so the row index below is monotone in the global index.
-    //////////////////////////////////////////////////////////////////////////
+    /*! - The box the row collectively owns, expressed in global coordinates.
+     *    Restricting the global lexicographic order to this box preserves the
+     *    ordering, so the row index below is monotone in the global index. */
     Coordinate B(ndim), S(ndim);
     for(int d=0; d<ndim; d++){
       if ( d<k ) { B[d] = gLattice[d]; S[d] = 0;         }
@@ -347,25 +344,21 @@ class BinaryIO {
     for(int d=0; d<k; d++) chunk *= gLattice[d];
     p.chunk = chunk;
 
-    //////////////////////////////////////////////////////////////////////////
-    // Row communicator: the ranks sharing the process coordinates of the slow
-    // (still split) dimensions. This is the sub-division the Cartesian
-    // communicator already performs for AllToAll(dim,...), widened from one
-    // dimension to the k fastest.
-    //////////////////////////////////////////////////////////////////////////
+    /*! - Row communicator: the ranks sharing the process coordinates of the slow
+     *    (still split) dimensions. This is the sub-division the Cartesian
+     *    communicator already performs for AllToAll(dim,...), widened from one
+     *    dimension to the k fastest. */
     Coordinate row(ndim,1);
     for(int d=0; d<k; d++) row[d] = psizes[d];
     int srank;
     p.rowcomm.reset(new CartesianCommunicator(row,*grid,srank));
     p.rowsize = p.rowcomm->ProcessorCount();
 
-    //////////////////////////////////////////////////////////////////////////
-    // Our logical index in the row is the forward lexicographic index of the
-    // un-split process coordinates, so that increasing logical index means
-    // increasing global lexicographic position in the file. The communicator
-    // numbers its own ranks by the reversed (MPI) convention, so build the map
-    // between the two rather than assuming either.
-    //////////////////////////////////////////////////////////////////////////
+    /*! - Our logical index in the row is the forward lexicographic index of the
+     *    un-split process coordinates, so that increasing logical index means
+     *    increasing global lexicographic position in the file. The communicator
+     *    numbers its own ranks by the reversed (MPI) convention, so build the map
+     *    between the two rather than assuming either. */
     int64_t logical=0, lstride=1;
     for(int d=0; d<k; d++){ logical += pcoor[d]*lstride; lstride *= psizes[d]; }
     GRID_ASSERT(lstride == (int64_t)p.rowsize);
@@ -380,11 +373,9 @@ class BinaryIO {
 
     Coordinate lcoor(ndim), bcoor(ndim), gcoor(ndim);
 
-    //////////////////////////////////////////////////////////////////////////
-    // Send side. Walking our local sites in local lexicographic order walks
-    // the row index monotonically, so the send buffer is iodata untouched and
-    // we need only the per destination counts.
-    //////////////////////////////////////////////////////////////////////////
+    /*! - Send side. Walking our local sites in local lexicographic order walks
+     *    the row index monotonically, so the send buffer is iodata untouched and
+     *    we need only the per destination counts. */
     std::vector<int> sendLogical(p.rowsize,0);
     for(uint64_t L=0; L<lsites; L++){
       Lexicographic::CoorFromIndex(lcoor,L,lLattice);
@@ -403,11 +394,9 @@ class BinaryIO {
       }
     }
 
-    //////////////////////////////////////////////////////////////////////////
-    // Receive side. For each slot of our aggregated range work out which rank
-    // of the row owns it. Within one source the slots arrive in increasing row
-    // index order, which is the order the source sends them in.
-    //////////////////////////////////////////////////////////////////////////
+    /*! - Receive side. For each slot of our aggregated range work out which rank
+     *    of the row owns it. Within one source the slots arrive in increasing row
+     *    index order, which is the order the source sends them in. */
     std::vector<int> recvLogical(p.rowsize,0), recvDisplLogical(p.rowsize,0);
     std::vector<int> source(lsites);
     for(uint64_t pos=0; pos<lsites; pos++){
@@ -437,9 +426,7 @@ class BinaryIO {
       }
     }
 
-    //////////////////////////////////////////////////////////////////////////
-    // The two sides are derived independently; make them check each other.
-    //////////////////////////////////////////////////////////////////////////
+    /// - The two sides are derived independently; make them check each other.
     {
       std::vector<uint64_t> sendc(p.rowsize),recvc(p.rowsize);
       for(int c=0;c<p.rowsize;c++) sendc[c]=(uint64_t)p.sendcounts[c];
@@ -447,9 +434,7 @@ class BinaryIO {
       for(int c=0;c<p.rowsize;c++) GRID_ASSERT((int)recvc[c]==p.recvcounts[c]);
     }
 
-    //////////////////////////////////////////////////////////////////////////
-    // Decompose our range into globally contiguous file extents.
-    //////////////////////////////////////////////////////////////////////////
+    /// - Decompose our range into globally contiguous file extents.
     for(uint64_t c = mystart/chunk; c <= (myend-1)/chunk; c++){
       uint64_t lo = std::max(mystart, c*chunk);
       uint64_t hi = std::min(myend, (c+1)*chunk);
@@ -462,6 +447,7 @@ class BinaryIO {
     }
   }
 
+  /*! \brief Write out details of the proposed aggregation plan  */
   static inline void ReportAggregationPlan(GridBase *grid,const AggregationPlan &p,uint64_t fobjSize,const char *what)
   {
     if ( !grid->IsBoss() ) return;
@@ -475,11 +461,11 @@ class BinaryIO {
               << p.lsites*fobjSize/1024./1024. << " MB/rank" << std::endl;
   }
 
-  ////////////////////////////////////////////////////////////////////////////
-  // Stage timings.  The interesting quantity is the slowest rank, since every
-  // stage is followed sooner or later by a synchronisation, so reduce with
-  // GlobalMax rather than reporting whatever the boss happened to see.
-  ////////////////////////////////////////////////////////////////////////////
+  /*! \brief Report stage timings
+   *
+   * The interesting quantity is the slowest rank, since every
+   * stage is followed sooner or later by a synchronisation, so reduce with
+   * GlobalMax rather than reporting whatever the boss happened to see. */
   static inline void ReportStages(GridBase *grid,const char *what,
                                   const std::vector<const char *> &names,
                                   std::vector<RealD> &useconds)
@@ -494,6 +480,10 @@ class BinaryIO {
     }
   }
 
+  /*! \brief Exchange data to aggregate for I/O.
+   *
+   * Perform the exchange defined in the AggregationPlan p,
+   * to gather data contiguously for I/O. */
   template<class fobj>
   static inline void AggregateExchange(GridBase *grid,AggregationPlan &p,std::vector<fobj> &iodata,
                                        std::vector<fobj> &aggregated,int forward)
@@ -528,36 +518,37 @@ class BinaryIO {
                  {"alloc","permute","alltoallv"},us);
   }
 
+  /*! \brief Write data to a file, performing aggregation.
+   *
+   * All ranks write concurrently into a shared file, so the file must exist
+   * before any of them open it for update, but it does NOT have to be the
+   * right length first: the extents tile the record exactly, so writing them
+   * extends a short file to precisely offset+payload.
+   *
+   * Records are created in sequence, so this payload ends the file: the
+   * length must end up precisely offset+payload. Anything beyond is left
+   * over from whatever the file previously held and must not survive -- a
+   * shorter new record written over a longer old one would otherwise leave
+   * a trailing fragment of the previous contents masquerading as data.
+   * That is the only case needing a truncate, so stat first and truncate
+   * afterwards only when the size actually came out wrong. Measured on
+   * Frontier, an unconditional truncate up front cost 0.22 to 5.4 s per
+   * record -- 15 to 25% of a 19 GB write and 100% of a small one -- while
+   * create, open and close together cost a few milliseconds. It is per
+   * record, so multi record files do not amortise it away.
+   *
+   * ::truncate is used because the C++ standard library cannot express this.
+   * std::filebuf has no length operation at all; ios::trunc only truncates to
+   * zero; seeking past the end and writing a byte can grow a file but never
+   * shrink one; and there is no portable way to recover a descriptor from a
+   * stream in order to call ftruncate. C++17 does finally offer
+   * std::filesystem::resize_file, but that would be Grid's first <filesystem>
+   * dependency and needs -lstdc++fs on the older toolchains still in use.
+   */
   template<class fobj>
   static inline void AggregateWrite(GridBase *grid,AggregationPlan &p,std::vector<fobj> &aggregated,
                                     std::string file,uint64_t offset)
   {
-    //////////////////////////////////////////////////////////////////////////
-    // All ranks write concurrently into a shared file, so the file must exist
-    // before any of them open it for update, but it does NOT have to be the
-    // right length first: the extents tile the record exactly, so writing them
-    // extends a short file to precisely offset+payload.
-    //
-    // Records are created in sequence, so this payload ends the file: the
-    // length must end up precisely offset+payload. Anything beyond is left
-    // over from whatever the file previously held and must not survive -- a
-    // shorter new record written over a longer old one would otherwise leave
-    // a trailing fragment of the previous contents masquerading as data.
-    // That is the only case needing a truncate, so stat first and truncate
-    // afterwards only when the size actually came out wrong. Measured on
-    // Frontier, an unconditional truncate up front cost 0.22 to 5.4 s per
-    // record -- 15 to 25% of a 19 GB write and 100% of a small one -- while
-    // create, open and close together cost a few milliseconds. It is per
-    // record, so multi record files do not amortise it away.
-    //
-    // ::truncate is used because the C++ standard library cannot express this.
-    // std::filebuf has no length operation at all; ios::trunc only truncates to
-    // zero; seeking past the end and writing a byte can grow a file but never
-    // shrink one; and there is no portable way to recover a descriptor from a
-    // stream in order to call ftruncate. C++17 does finally offer
-    // std::filesystem::resize_file, but that would be Grid's first <filesystem>
-    // dependency and needs -lstdc++fs on the older toolchains still in use.
-    //////////////////////////////////////////////////////////////////////////
     GridStopWatch tcreate,ttrunc,tbar,topen,twrite,tclose,tskew;
     uint64_t need = offset + (uint64_t)grid->_gsites*sizeof(fobj);
 
@@ -652,6 +643,24 @@ class BinaryIO {
   }
 #endif
 
+/*! \brief Read or Write distributed lexico array of ANY object
+ *         to a specific location in file
+ *  \details Main function in BinaryIO.
+ *           - Reads or writes binary data with MPI or C++ `std`.
+ *           - Computes Nersc and Scidac checksums.
+ *  \tparam word
+ *  \tparam fobj
+ *  \param w
+ *  \param grid pointer to #GridBase object
+ *  \param iodata binary data to read or write
+ *  \param file file to read from or write to
+ *  \param offset
+ *  \param format precision and endianness, eg. `IEEE64BIG`
+ *  \param control choose what mode to operate in, eg. #BINARYIO_READ
+ *  \param nersc_csum Nersc checksum
+ *  \param scidac_csuma Scidac checksum
+ *  \param scidac_csumb Scidac checksum
+ */
   template<class word,class fobj>
   static inline void IOobject(word w,
 			      GridBase *grid,
@@ -683,7 +692,7 @@ class BinaryIO {
     Coordinate lStart(ndim);
     Coordinate gStart(ndim);
 
-    // Flatten the file
+    /// - Flatten the file
     uint64_t lsites = grid->lSites();
     if ( control & BINARYIO_MASTER_APPEND )  {
       GRID_ASSERT(iodata.size()==1);
@@ -727,9 +736,7 @@ class BinaryIO {
       mpiword = MPI_DOUBLE;
     }
 
-    //////////////////////////////////////////////////////////////////////////////
-    // Sobj in MPI phrasing
-    //////////////////////////////////////////////////////////////////////////////
+    /// - Sobj in MPI phrasing
     int ierr;
     ierr = MPI_Type_contiguous(numword,mpiword,&mpiObject);    GRID_ASSERT(ierr==0);
     ierr = MPI_Type_commit(&mpiObject);
@@ -737,13 +744,13 @@ class BinaryIO {
     // The subarray view is what aggregation exists to avoid; do not build it
     if ( !aggregate ) {
     //////////////////////////////////////////////////////////////////////////////
-    // File global array data type
+    /// - File global array data type
     //////////////////////////////////////////////////////////////////////////////
     ierr=MPI_Type_create_subarray(ndim,&gLattice[0],&lLattice[0],&gStart[0],MPI_ORDER_FORTRAN, mpiObject,&fileArray);    GRID_ASSERT(ierr==0);
     ierr=MPI_Type_commit(&fileArray);    GRID_ASSERT(ierr==0);
 
     //////////////////////////////////////////////////////////////////////////////
-    // local lattice array
+    /// - local lattice array
     //////////////////////////////////////////////////////////////////////////////
     ierr=MPI_Type_create_subarray(ndim,&lLattice[0],&lLattice[0],&lStart[0],MPI_ORDER_FORTRAN, mpiObject,&localArray);    GRID_ASSERT(ierr==0);
     ierr=MPI_Type_commit(&localArray);    GRID_ASSERT(ierr==0);
@@ -751,7 +758,7 @@ class BinaryIO {
 #endif
 
     //////////////////////////////////////////////////////////////////////////////
-    // Byte order
+    /// - Byte order checks
     //////////////////////////////////////////////////////////////////////////////
     int ieee32big = (format == std::string("IEEE32BIG"));
     int ieee32    = (format == std::string("IEEE32"));
@@ -760,7 +767,7 @@ class BinaryIO {
     GRID_ASSERT(ieee64||ieee32|ieee64big||ieee32big);
     GRID_ASSERT((ieee64+ieee32+ieee64big+ieee32big)==1);
     //////////////////////////////////////////////////////////////////////////////
-    // Do the I/O
+    /// - Do the `I/O`.
     //////////////////////////////////////////////////////////////////////////////
     if ( control & BINARYIO_READ ) { 
 
@@ -975,10 +982,8 @@ class BinaryIO {
 
     std::cout<<GridLogMessage<<"IOobject: endian and checksum overhead "<<bstimer.Elapsed()  <<std::endl;
 
-    //////////////////////////////////////////////////////////////////////////////
-    // Safety check
-    //////////////////////////////////////////////////////////////////////////////
-    // if the data size is 1 we do not want to sum over the MPI ranks
+    /*! - Safety check, if `iodata.size` is 1
+     *    we _do not_ want to sum over the MPI ranks */
     if (iodata.size() != 1){
       grid->Barrier();
       grid->GlobalSum(nersc_csum);
@@ -988,9 +993,21 @@ class BinaryIO {
     }
   }
 
-  /////////////////////////////////////////////////////////////////////////////
-  // Read a Lattice of object
-  //////////////////////////////////////////////////////////////////////////////////////
+/*!
+ *  \brief Read a Lattice object from a file.
+ *  \tparam vobj inferred underlying type of #Lattice object.
+ *  \tparam munger one of the types defined in MetaData.h
+ *  \param[in] file Filename of lattice configuration.
+ *  \param[out] Umu  Grid Lattice object.
+ *  \param[in] munge Callable munge object.
+ *  \param[in] offset Header size in bytes to skip
+ *             to get to the start of the binary data.
+ *  \param[in] format precision and endianness, eg. `IEEE64BIG`
+ *  \param[out] nersc_csum Nersc checksum
+ *  \param[out] scidac_csuma Scidac checksum
+ *  \param[out] scidac_csumb Scidac checksum
+ *  \param[in] control
+ */
   template<class vobj,class fobj,class munger>
   static inline void readLatticeObject(Lattice<vobj> &Umu,
 				       std::string file,
@@ -1027,9 +1044,7 @@ class BinaryIO {
     std::cout<<GridLogMessage<<"readLatticeObject: vectorize overhead "<<timer.Elapsed()  <<std::endl;
   }
 
-  /////////////////////////////////////////////////////////////////////////////
-  // Write a Lattice of object
-  //////////////////////////////////////////////////////////////////////////////////////
+  /*! \brief Write a Lattice object to a file. */
   template<class vobj,class fobj,class munger>
     static inline void writeLatticeObject(Lattice<vobj> &Umu,
 					  std::string file,
@@ -1052,7 +1067,7 @@ class BinaryIO {
     std::vector<fobj>     iodata(lsites); // Munge, checksum, byte order in here
 
     //////////////////////////////////////////////////////////////////////////////
-    // Munge [ .e.g 3rd row recon ]
+    /// - Munge [ .e.g 3rd row recon ]
     //////////////////////////////////////////////////////////////////////////////
     GridStopWatch timer; timer.Start();
     unvectorizeToLexOrdArray(scalardata,Umu);    
@@ -1095,9 +1110,7 @@ class BinaryIO {
     std::cout<<GridLogMessage<<"writeLatticeObject: unvectorize overhead "<<timer.Elapsed()  <<std::endl;
   }
   
-  /////////////////////////////////////////////////////////////////////////////
-  // Read a RNG;  use IOobject and lexico map to an array of state 
-  //////////////////////////////////////////////////////////////////////////////////////
+  /// \brief Read a RNG; use IOobject and lexico map to an array of state
   static inline void readRNG(GridSerialRNG &serial_rng,
 			     GridParallelRNG &parallel_rng,
 			     std::string file,
@@ -1130,7 +1143,7 @@ class BinaryIO {
 	     nersc_csum,scidac_csuma,scidac_csumb);
 
     timer.Start();
-    thread_for(lidx,lsites,{  // FIX ME, suboptimal implementation
+    thread_for(lidx,lsites,{  /// \todo suboptimal implementation
       std::vector<RngStateType> tmp(RngStateCount);
       std::copy(iodata[lidx].begin(),iodata[lidx].end(),tmp.begin());
       Coordinate lcoor;
@@ -1162,9 +1175,7 @@ class BinaryIO {
 
     std::cout << GridLogMessage << "RNG state overhead " << timer.Elapsed() << std::endl;
   }
-  /////////////////////////////////////////////////////////////////////////////
-  // Write a RNG; lexico map to an array of state and use IOobject
-  //////////////////////////////////////////////////////////////////////////////////////
+  /// Write a RNG; lexico map to an array of state and use IOobject()
   static inline void writeRNG(GridSerialRNG &serial_rng,
 			      GridParallelRNG &parallel_rng,
 			      std::string file,
@@ -1227,4 +1238,6 @@ class BinaryIO {
   }
 };
 
+/// \cond DO_NOT_DOCUMENT
 NAMESPACE_END(Grid);
+/// \endcond
