@@ -493,15 +493,19 @@ double CartesianCommunicator::StencilSendToRecvFromBegin(std::vector<CommsReques
 void CartesianCommunicator::StencilSendToRecvFromComplete(std::vector<CommsRequest_t> &list,int dir)
 {
   int nreq=list.size();
-  /*finishes Get/Put*/
-  acceleratorCopySynchronise();
 
-  if (nreq==0) return;
+  if (nreq==0) {
+    /*finishes Get/Put*/
+    acceleratorCopySynchronise();
+    return;
+  }
   std::vector<MPI_Status> status(nreq);
-  int ierr = MPI_Waitall(nreq,&list[0],&status[0]);
+  int ierr = MPI_Waitall(nreq,&list[0],&status[0]);   // MPI first, CPU progresses UCX       
   GRID_ASSERT(ierr==0);
+  /*finishes Get/Put*/
+  acceleratorCopySynchronise();                      // moved after MPI_Waitall              
   list.resize(0);
-  this->StencilBarrier(); 
+  this->StencilBarrier();
 }
 
 #else /* NOT     ... ACCELERATOR_AWARE_MPI */
