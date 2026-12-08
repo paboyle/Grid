@@ -80,12 +80,34 @@ AC_CHECK_DECLS([be64toh],[], [], [[#include <arpa/inet.h>]])
 AC_CHECK_LIB([m],[cos])
 AC_CHECK_LIB([stdc++],[abort])
 
+############## SLATE (+ BLAS++ / LAPACK++, which SLATE's headers include)
+# All three may live in different prefixes (e.g. Frontier: site blaspp under
+# /sw, self-built lapackpp/slate under spack); blaspp/lapackpp default to the
+# slate prefix.  Both lib and lib64 are searched (spack uses lib on macOS,
+# lib64 on Frontier).
+AC_ARG_WITH([slate],
+    [AS_HELP_STRING([--with-slate=prefix],
+    [try this for a non-standard install prefix of the SLATE library])],
+    [AM_CXXFLAGS="-I$with_slate/include $AM_CXXFLAGS"]
+    [AM_LDFLAGS="-L$with_slate/lib -L$with_slate/lib64 $AM_LDFLAGS"])
+AC_ARG_WITH([blaspp],
+    [AS_HELP_STRING([--with-blaspp=prefix],
+    [install prefix of BLAS++ (default: the SLATE prefix)])],
+    [AM_CXXFLAGS="-I$with_blaspp/include $AM_CXXFLAGS"]
+    [AM_LDFLAGS="-L$with_blaspp/lib -L$with_blaspp/lib64 $AM_LDFLAGS"])
+AC_ARG_WITH([lapackpp],
+    [AS_HELP_STRING([--with-lapackpp=prefix],
+    [install prefix of LAPACK++ (default: the SLATE prefix)])],
+    [AM_CXXFLAGS="-I$with_lapackpp/include $AM_CXXFLAGS"]
+    [AM_LDFLAGS="-L$with_lapackpp/lib -L$with_lapackpp/lib64 $AM_LDFLAGS"])
+
 ############### GMP and MPFR
 AC_ARG_WITH([gmp],
     [AS_HELP_STRING([--with-gmp=prefix],
     [try this for a non-standard install prefix of the GMP library])],
     [AM_CXXFLAGS="-I$with_gmp/include $AM_CXXFLAGS"]
     [AM_LDFLAGS="-L$with_gmp/lib $AM_LDFLAGS"])
+
 AC_ARG_WITH([mpfr],
     [AS_HELP_STRING([--with-mpfr=prefix],
     [try this for a non-standard install prefix of the MPFR library])],
@@ -105,6 +127,13 @@ AC_ARG_WITH([lime],
             [try this for a non-standard install prefix of the LIME library])],
             [AM_CXXFLAGS="-I$with_lime/include $AM_CXXFLAGS"]
             [AM_LDFLAGS="-L$with_lime/lib $AM_LDFLAGS"])
+
+############### LIBUNWIND
+AC_ARG_WITH([unwind],
+            [AS_HELP_STRING([--with-unwind=prefix],
+            [try this for a non-standard install prefix of the libunwind library])],
+            [AM_CXXFLAGS="-I$with_unwind/include $AM_CXXFLAGS"]
+            [AM_LDFLAGS="-L$with_unwind/lib $AM_LDFLAGS"])
 
 ############### OpenSSL
 AC_ARG_WITH([openssl],
@@ -163,7 +192,25 @@ case ${ac_TRACING} in
 	AC_DEFINE([GRID_TRACING_NONE],[1],[no tracing]);;
 esac
 
+############### distributed dense inverse precision (multigrid coarse-coarse bottom)
+AC_ARG_ENABLE([dense-inverse-precision],
+    [AS_HELP_STRING([--enable-dense-inverse-precision=double|single],[precision of the distributed dense coarse-coarse inversion (default double); independent of the coarse-space precision])],
+    [ac_DENSE_INVERSE=${enable_dense_inverse_precision}], [ac_DENSE_INVERSE=double])
+
+case ${ac_DENSE_INVERSE} in
+    single)
+        AC_DEFINE([GRID_DENSE_INVERSE_SINGLE],[1],[fp32 distributed dense inversion]);;
+    *)
+        AC_DEFINE([GRID_DENSE_INVERSE_DOUBLE],[1],[fp64 distributed dense inversion]);;
+esac
+
 ############### fermions
+AC_ARG_ENABLE([fermion-instantiations],
+     [AS_HELP_STRING([--enable-fermion-instantiations=yes|no],[enable fermion instantiations])],
+     [ac_FERMION_REPS=${enable_fermion_instantiations}], [ac_FERMION_INSTANTIATIONS=yes])
+
+AM_CONDITIONAL(BUILD_FERMION_INSTANTIATIONS, [ test "${ac_FERMION_INSTANTIATIONS}X" == "yesX" ])
+
 AC_ARG_ENABLE([fermion-reps],
      [AS_HELP_STRING([--enable-fermion-reps=yes|no],[enable extra fermion representation support])],
      [ac_FERMION_REPS=${enable_fermion_reps}], [ac_FERMION_REPS=yes])
@@ -185,6 +232,9 @@ AM_CONDITIONAL(BUILD_ZMOBIUS, [ test "${ac_ZMOBIUS}X" == "yesX" ])
 
 case ${ac_FERMION_REPS} in
    yes) AC_DEFINE([ENABLE_FERMION_REPS],[1],[non QCD fermion reps]);;
+esac
+case ${ac_FERMION_INSTANTIATIONS} in
+   yes) AC_DEFINE([ENABLE_FERMION_INSTANTIATIONS],[1],[enable fermions]);;
 esac
 case ${ac_GPARITY} in
    yes) AC_DEFINE([ENABLE_GPARITY],[1],[fermion actions with GPARITY BCs]);;
@@ -231,7 +281,7 @@ esac
 
 ############### Symplectic group
 AC_ARG_ENABLE([Sp],
-    [AC_HELP_STRING([--enable-Sp=yes|no], [enable gauge group Sp2n])],
+    [AS_HELP_STRING([--enable-Sp=yes|no],[enable gauge group Sp2n])],
     [ac_ENABLE_SP=${enable_Sp}], [ac_ENABLE_SP=no])
 
 AM_CONDITIONAL(BUILD_SP, [ test "${ac_ENABLE_SP}X" == "yesX" ])
@@ -272,6 +322,28 @@ case ${ac_ACCELERATOR_AWARE_MPI} in
     *);;
 esac
 
+############### CHECKSUM COMMS
+AC_ARG_ENABLE([checksum-comms],
+    [AS_HELP_STRING([--enable-checksum-comms=yes|no],[checksum all communication])],
+    [ac_CHECKSUM_COMMS=${enable_checksum_comms}], [ac_CHECKSUM_COMMS=yes])
+
+case ${ac_CHECKSUM_COMMS} in
+    yes)
+      AC_DEFINE([GRID_CHECKSUM_COMMS],[1],[checksum all communication]);;
+    *);;
+esac
+
+############### LOG VIEWS
+AC_ARG_ENABLE([log-views],
+    [AS_HELP_STRING([--enable-log-views=yes|no],[log information on all view open/close])],
+    [ac_LOG_VIEWS=${enable_log_views}], [ac_LOG_VIEWS=yes])
+
+case ${ac_LOG_VIEWS} in
+    yes)
+      AC_DEFINE([GRID_LOG_VIEWS],[1],[log information on all view open/close]);;
+    *);;
+esac
+
 ############### SYCL/CUDA/HIP/none
 AC_ARG_ENABLE([accelerator],
     [AS_HELP_STRING([--enable-accelerator=cuda|sycl|hip|none],[enable none,cuda,sycl,hip acceleration])],
@@ -279,13 +351,14 @@ AC_ARG_ENABLE([accelerator],
 case ${ac_ACCELERATOR} in
     cuda)
       echo CUDA acceleration
-      LIBS="${LIBS} -lcuda"
+      LIBS="${LIBS} -lcuda -lcublas -lcufft"
       AC_DEFINE([GRID_CUDA],[1],[Use CUDA offload]);;
     sycl)
       echo SYCL acceleration
       AC_DEFINE([GRID_SYCL],[1],[Use SYCL offload]);;
     hip)
       echo HIP acceleration
+      LIBS="${LIBS} -lhipblas -lrocblas -lhipfft"
       AC_DEFINE([GRID_HIP],[1],[Use HIP offload]);;
     none)
       echo NO acceleration    ;;
@@ -385,10 +458,65 @@ AC_SEARCH_LIBS([fftw_execute], [fftw3],
                [AC_DEFINE([HAVE_FFTW], [1], [Define to 1 if you have the `FFTW' library])]
                [have_fftw=true])
 
+############### SLATE
+# libslate exports no C-linkage symbols (all mangled C++), so AC_SEARCH_LIBS
+# cannot probe it.  Link a real C++ call, slate::version(), with the full
+# -lslate -llapackpp -lblaspp chain; MPI comes from CXX=mpicxx.
+# Only attempted when --with-slate is given: SLATE is optional and heavy.
+have_slate=false
+if test "x$with_slate" != "x"; then
+  AC_MSG_CHECKING([for SLATE (slate::version)])
+  ac_save_LIBS="$LIBS"
+  ac_save_CXXFLAGS="$CXXFLAGS"
+  ac_save_LDFLAGS="$LDFLAGS"
+  LIBS="-lslate -llapackpp -lblaspp $LIBS"
+  CXXFLAGS="$AM_CXXFLAGS $CXXFLAGS"
+  LDFLAGS="$AM_LDFLAGS $LDFLAGS"
+  # Constructing a slate::Matrix instantiates SLATE templates in the CALLER's
+  # object, which reference omp_*_nest_lock: the user program needs an OpenMP
+  # runtime on its own link line even when Grid itself is built without
+  # OpenMP (GPU builds).  Try bare, then with -lomp (LLVM/ROCm/Apple), then
+  # -lgomp (GCC).
+  slate_prog='#include <slate/slate.hh>
+              #include <complex>'
+  slate_body='slate::Matrix<std::complex<double> > A(4,4,2,1,1,MPI_COMM_WORLD);
+              return slate::version() > 0 ? 0 : 1;'
+  AC_LINK_IFELSE([AC_LANG_PROGRAM([$slate_prog],[$slate_body])],
+                 [have_slate=true; slate_omp=""],
+                 [LIBS="-lomp $LIBS"
+                  AC_LINK_IFELSE([AC_LANG_PROGRAM([$slate_prog],[$slate_body])],
+                                 [have_slate=true; slate_omp="-lomp"],
+                                 [LIBS="-lgomp $ac_save_LIBS"; LIBS="-lslate -llapackpp -lblaspp $LIBS"
+                                  AC_LINK_IFELSE([AC_LANG_PROGRAM([$slate_prog],[$slate_body])],
+                                                 [have_slate=true; slate_omp="-lgomp"],
+                                                 [have_slate=false])])])
+  if test "x$have_slate" = xtrue; then
+    AC_DEFINE([HAVE_SLATE], [1], [Define to 1 if you have the SLATE library])
+    AC_MSG_RESULT([yes${slate_omp:+ (needs $slate_omp)}])
+  else
+    LIBS="$ac_save_LIBS"
+    AC_MSG_RESULT([no])
+    AC_MSG_ERROR([--with-slate given but SLATE (with BLAS++/LAPACK++ and an OpenMP runtime) failed to link; check --with-blaspp/--with-lapackpp and LDFLAGS for libomp])
+  fi
+  CXXFLAGS="$ac_save_CXXFLAGS"
+  LDFLAGS="$ac_save_LDFLAGS"
+fi
+AM_CONDITIONAL(BUILD_SLATE, [ test "${have_slate}X" == "trueX" ])
+
 AC_SEARCH_LIBS([limeCreateReader], [lime],
                [AC_DEFINE([HAVE_LIME], [1], [Define to 1 if you have the `LIME' library])]
                [have_lime=true],
 	             [AC_MSG_WARN(LIME library was not found in your system.)])
+
+AC_SEARCH_LIBS([unw_backtrace], [unwind],
+               [AC_DEFINE([HAVE_UNWIND], [1], [Define to 1 if you have the `libunwind' library])]
+               [have_unwind=true],
+	             [AC_MSG_WARN(libunwind library was not found in your system.)])
+
+AC_SEARCH_LIBS([_Ux86_64_step], [unwind-x86_64],
+               [AC_DEFINE([HAVE_UNWIND_X86_64], [1], [Define to 1 if you have the `libunwind-x86_64' library])]
+               [have_unwind_x86_64=true],
+	             [AC_MSG_WARN(libunwind library was not found in your system.)])
 
 AC_SEARCH_LIBS([SHA256_Init], [crypto],
                [AC_DEFINE([HAVE_CRYPTO], [1], [Define to 1 if you have the `OpenSSL' library])]
@@ -541,6 +669,9 @@ case ${ax_cv_cxx_compiler_vendor} in
       NEONv8)
         AC_DEFINE([NEONV8],[1],[ARMv8 NEON])
         SIMD_FLAGS='-march=armv8-a';;
+      NEONv8.3)
+        AC_DEFINE([NEONV8],[1],[ARMv8.3 NEON])
+        SIMD_FLAGS='-march=armv8.3-a';;
       QPX|BGQ)
         AC_DEFINE([QPX],[1],[QPX intrinsics for BG/Q])
         SIMD_FLAGS='';;
@@ -851,6 +982,7 @@ GMP                         : `if test "x$have_gmp" = xtrue; then echo yes; else
 LAPACK                      : ${ac_LAPACK}
 FFTW                        : `if test "x$have_fftw" = xtrue; then echo yes; else echo no; fi`
 LIME (ILDG support)         : `if test "x$have_lime" = xtrue; then echo yes; else echo no; fi`
+SLATE                       : `if test "x$have_slate" = xtrue; then echo yes; else echo no; fi`
 HDF5                        : `if test "x$have_hdf5" = xtrue; then echo yes; else echo no; fi`
 build DOXYGEN documentation : `if test "$DX_FLAG_doc" = '1'; then echo yes; else echo no; fi`
 Sp2n                        : ${ac_ENABLE_SP}
@@ -875,6 +1007,7 @@ AC_CONFIG_FILES(tests/Makefile)
 AC_CONFIG_FILES(tests/IO/Makefile)
 AC_CONFIG_FILES(tests/core/Makefile)
 AC_CONFIG_FILES(tests/debug/Makefile)
+AC_CONFIG_FILES(tests/lexLattice/Makefile)
 AC_CONFIG_FILES(tests/forces/Makefile)
 AC_CONFIG_FILES(tests/hmc/Makefile)
 AC_CONFIG_FILES(tests/solver/Makefile)

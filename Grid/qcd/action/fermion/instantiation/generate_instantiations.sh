@@ -2,14 +2,15 @@
 
 STAG_IMPL_LIST=" \
 	   StaggeredImplF \
-	   StaggeredImplD  "
-
-STAG5_IMPL_LIST=""
+	   StaggeredImplD \
+	   lexStaggeredImplF \
+	   lexStaggeredImplD  "
 
 WILSON_IMPL_LIST=" \
 	   WilsonImplF \
 	   WilsonImplD \
-	   WilsonImplD2 \
+	   lexWilsonImplF \
+	   lexWilsonImplD \
 	   SpWilsonImplF \
 	   SpWilsonImplD \
 	   WilsonAdjImplF \
@@ -32,9 +33,10 @@ COMPACT_WILSON_IMPL_LIST=" \
 DWF_IMPL_LIST=" \
 	   WilsonImplF \
 	   WilsonImplD \
-	   WilsonImplD2 \
+	   lexWilsonImplF \
+	   lexWilsonImplD \
 	   ZWilsonImplF \
-	   ZWilsonImplD2 "
+	   ZWilsonImplD "
 
 TWOSPIN_WILSON_IMPL_LIST=" \
 	   TwoSpinWilsonImplF \
