@@ -200,6 +200,7 @@ public:
     for (int t=1;t<N_mu;t++){ 
       P = Gimpl::CovShiftForward(U_loop,mu,P);
     }
+   RealD vol = Umu.Grid()->gSites();
    RealD norm = 1.0/(Nc*vol);
    out = sum(trace(P))*norm;
    return out;   
