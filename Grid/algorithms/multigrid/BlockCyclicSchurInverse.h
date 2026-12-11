@@ -237,7 +237,14 @@ public:
     const int64_t mq = lr1-lr0, nq = lc1-lc0;
 
     deviceVector<DenseInverseScalar> dense;            // root only: W x W column major
-    deviceVector<DenseInverseScalar> piece, dummy;     // piece: my mq x nq contiguous; dummy: reverse-direction filler
+    // piece: my mq x nq contiguous; dummy: reverse-direction filler.  Every buffer handed to
+    // SendToRecvFrom is one of the process's persistent pair (BlockCyclicCommsBuffers,
+    // BlockCyclicSumma.h): a non-root rank's piece (0) and dummy (1), the root's stage (0) and
+    // junk (1).  The root's own piece never travels and stays a local field (the root never
+    // uses dummy, which shares buffer 1 with its junk).
+    deviceVector<DenseInverseScalar> rootpiece;
+    deviceVector<DenseInverseScalar> &piece = (me == root) ? rootpiece : BlockCyclicCommsBuffers::Buffer(0);
+    deviceVector<DenseInverseScalar> &dummy = BlockCyclicCommsBuffers::Buffer(1);
     if ( me == root ) dense.resize((uint64_t)W*W);
 
     auto pack_piece = [&](DenseInverseScalar *dst, int64_t m, int64_t n, int64_t r0, int64_t cc0){
@@ -268,14 +275,18 @@ public:
 
     // ---- gather ----
     tBigGather -= usecond();
-    if ( mq*nq ) { piece.resize((uint64_t)mq*nq); dummy.resize((uint64_t)mq*nq); pack_piece(&piece[0],mq,nq,lr0,lc0); accelerator_barrier(); }
+    if ( mq*nq ) {
+      if ( piece.size() < (uint64_t)(mq*nq) ) piece.resize((uint64_t)mq*nq);   // grow-only: buffer 0 is persistent
+      if ( (me != root) && (dummy.size() < (uint64_t)(mq*nq)) ) dummy.resize((uint64_t)mq*nq);
+      pack_piece(&piece[0],mq,nq,lr0,lc0); accelerator_barrier();
+    }
     if ( me == root ) {
-      deviceVector<DenseInverseScalar> stage;
+      deviceVector<DenseInverseScalar> &stage = BlockCyclicCommsBuffers::Buffer(0);
       for(int q=0;q<Pr*Pc;q++){
         int64_t m,n; piece_dims(q,m,n); if ( !(m*n) ) continue;
         if ( q == root ) { root_place(&piece[0],m,n,q,1); continue; }
         if ( stage.size() < (uint64_t)(m*n) ) stage.resize((uint64_t)m*n);
-        deviceVector<DenseInverseScalar> junk((uint64_t)m*n);
+        deviceVector<DenseInverseScalar> &junk = BlockCyclicCommsBuffers::Reserve(1, (uint64_t)m*n);
         grid->SendToRecvFrom((void *)&junk[0], q, (void *)&stage[0], q, (uint64_t)m*n*sizeof(DenseInverseScalar));
         root_place(&stage[0],m,n,q,1);
       }
@@ -293,12 +304,12 @@ public:
     // ---- scatter ----
     tBigScatter -= usecond();
     if ( me == root ) {
-      deviceVector<DenseInverseScalar> stage;
+      deviceVector<DenseInverseScalar> &stage = BlockCyclicCommsBuffers::Buffer(0);
       for(int q=0;q<Pr*Pc;q++){
         int64_t m,n; piece_dims(q,m,n); if ( !(m*n) ) continue;
         if ( q == root ) { root_place(&piece[0],m,n,q,0); accelerator_barrier(); continue; }
         if ( stage.size() < (uint64_t)(m*n) ) stage.resize((uint64_t)m*n);
-        deviceVector<DenseInverseScalar> junk((uint64_t)m*n);
+        deviceVector<DenseInverseScalar> &junk = BlockCyclicCommsBuffers::Reserve(1, (uint64_t)m*n);
         root_place(&stage[0],m,n,q,0); accelerator_barrier();
         grid->SendToRecvFrom((void *)&stage[0], q, (void *)&junk[0], q, (uint64_t)m*n*sizeof(DenseInverseScalar));
       }

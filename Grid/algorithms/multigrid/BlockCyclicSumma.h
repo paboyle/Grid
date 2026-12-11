@@ -122,6 +122,48 @@ public:
   }
 };
 
+///////////////////////////////////////////////////////////////////////////////
+// BlockCyclicCommsBuffers: the device buffers that every point-to-point
+// transfer of the distributed inverse is made from -- the redistributions
+// (BlockCyclicRedistribute), the SUMMA rings, and the big-leaf gather and
+// scatter (BlockCyclicSchurInverse).  One pair for the whole process,
+// grow-only, never freed.
+//
+// A device buffer handed to SendToRecvFrom becomes known to the MPI library:
+// on-node peers open a CUDA/HIP IPC handle on it, and the NIC registers it
+// for off-node peers.  Freed while a peer still holds such a handle, its
+// memory is not returned to the device until the library drops the handle,
+// which for a buffer that is never used again happens only by eviction from
+// the library's cache.  Made per inverse, the transfer buffers of every
+// dense coarsest-level setup would stay behind: a multigrid that redoes the
+// setup at every gauge update loses device memory at every rebuild, outside
+// the MemoryManager's accounting, until allocation fails.  Kept for the
+// process, the same two allocations serve every inverse after the first,
+// and the addresses MPI sees never change.
+//
+// The users never hold them at the same time: the redistributions run before
+// and after BlockCyclicSchurInverse::Invert, every Multiply packs its ring
+// buffers afresh, and a big leaf runs between Multiplies.  The contents of a
+// buffer do not survive a call of another user, nor a growth.
+///////////////////////////////////////////////////////////////////////////////
+class BlockCyclicCommsBuffers
+{
+public:
+  static deviceVector<DenseInverseScalar> &Buffer(int i)
+  {
+    static deviceVector<DenseInverseScalar> buf[2];
+    GRID_ASSERT( (i==0) || (i==1) );
+    return buf[i];
+  }
+  // Buffer i holding at least n elements (grown if needed, never shrunk).
+  static deviceVector<DenseInverseScalar> &Reserve(int i, uint64_t n)
+  {
+    deviceVector<DenseInverseScalar> &b = Buffer(i);
+    if ( b.size() < n ) b.resize(n);
+    return b;
+  }
+};
+
 class BlockCyclicSumma
 {
 public:
@@ -132,15 +174,16 @@ public:
   // row, ring B along the process column, then the local GEMMs.  The rings
   // are synchronous SendToRecvFrom, so tRing is time the GPU is idle unless
   // a future version overlaps them with the GEMMs.
-  // PERSISTENT ring buffers: allocated once (grow-only) and reused by every
-  // Multiply, so the device addresses handed to MPI never change.  Fresh
+  // PERSISTENT ring buffers: the process's BlockCyclicCommsBuffers (A ring 0,
+  // B ring 1), grown when needed and reused by every Multiply of every
+  // inverse, so the device addresses handed to MPI never change.  Fresh
   // per-call buffers rotated through the caching allocator's blocks, and a
   // GPU-direct RDMA registration cache keyed on address then re-registers
   // per message: measured 1.26 GB/s/rank on 13 MB ring messages (production,
   // GRID_ALLOC_NCACHE_LARGE=64) against 62 s total for the same inverse when
-  // hipMalloc returned a stable address.
-  deviceVector<DenseInverseScalar> Abuf;
-  deviceVector<DenseInverseScalar> Bbuf;
+  // hipMalloc returned a stable address.  Members of this object would still
+  // be new memory to MPI for every BlockCyclicSchurInverse, which callers
+  // make per inverse.
   double   tAlloc=0, tPack=0, tRingA=0, tRingB=0, tGemm=0;
   uint64_t bytesRing=0, nRingMsg=0, nMultiply=0, nGemm=0;
   // Per-message-size histogram (bucket = floor(log2 bytes)): count, bytes,
@@ -216,8 +259,8 @@ public:
     const uint64_t slotB  = (uint64_t)S*slotB1;
     nMultiply++;
     tAlloc -= usecond();
-    if ( Abuf.size() < std::max<uint64_t>(slotA*Pc,1) ) Abuf.resize( std::max<uint64_t>(slotA*Pc,1) );
-    if ( Bbuf.size() < std::max<uint64_t>(slotB*Pr,1) ) Bbuf.resize( std::max<uint64_t>(slotB*Pr,1) );
+    deviceVector<DenseInverseScalar> &Abuf = BlockCyclicCommsBuffers::Reserve(0, std::max<uint64_t>(slotA*Pc,1));
+    deviceVector<DenseInverseScalar> &Bbuf = BlockCyclicCommsBuffers::Reserve(1, std::max<uint64_t>(slotB*Pr,1));
     tAlloc += usecond();
 
     deviceVector<DenseInverseScalar *> ap(1), bp(1), cp(1);

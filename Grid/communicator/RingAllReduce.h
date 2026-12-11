@@ -165,8 +165,17 @@ inline int CartesianLexIndex(CartesianCommunicator *comm)
 //     CartesianRingAllReduce(orthogDim=3): the boss of each spatial line can then
 //     write the P_t-times-longer vector, not the P-times-longer one).
 /////////////////////////////////////////////////////////////////////////////
+//
+//   CartesianRingAllGather(comm, buf, chunk, work, dim=-1)   the same, with the
+//     ping-pong buffer supplied by the caller: work holds at least P*chunk
+//     elements (P as for buf) in the memory space of buf.  A caller that
+//     gathers again and again (the dense coarse-coarse apply, every coarsest-
+//     level solve of a multigrid) keeps one: made per call it would be a
+//     device allocation and free each time, and new memory to the MPI library,
+//     which must register it (or open its IPC handle) before the first send.
+/////////////////////////////////////////////////////////////////////////////
 template<class T>
-void CartesianRingAllGather(CartesianCommunicator *comm, T *buf, uint64_t chunk, int dim=-1)
+void CartesianRingAllGather(CartesianCommunicator *comm, T *buf, uint64_t chunk, T *work, int dim=-1)
 {
   int P  = comm->ProcessorCount();
   int Nd = comm->_ndimension;
@@ -174,10 +183,9 @@ void CartesianRingAllGather(CartesianCommunicator *comm, T *buf, uint64_t chunk,
   if ( dim >= 0 ) P = comm->_processors[dim];      // ranks in my line along dim
   if ( P==1 || chunk==0 ) return;
   int mylex = (dim<0) ? CartesianLexIndex(comm) : comm->_processor_coor[dim];
-  deviceVector<T> work((uint64_t)P*chunk);
   // ping-pong between buf and work; the held block lives at offset `off` in `cur`
   T *cur = buf;       uint64_t off = (uint64_t)mylex*chunk;
-  T *oth = &work[0];
+  T *oth = work;
   uint64_t blk = chunk;                        // elements in the held block
   for(int d=0; d<Nd; d++){                     // dimension 0 first: it is the fastest lex index
     if ( dim>=0 && d!=dim ) continue;          // single-dimension gather
@@ -199,6 +207,17 @@ void CartesianRingAllGather(CartesianCommunicator *comm, T *buf, uint64_t chunk,
   }
   GRID_ASSERT( blk == (uint64_t)P*chunk );
   if ( cur != buf ) acceleratorCopyDeviceToDevice((void *)cur, (void *)buf, blk*sizeof(T));
+}
+// The ping-pong buffer allocated here, for the occasional caller.
+template<class T>
+void CartesianRingAllGather(CartesianCommunicator *comm, T *buf, uint64_t chunk, int dim=-1)
+{
+  int P  = comm->ProcessorCount();
+  GRID_ASSERT( dim >= -1 && dim < (int)comm->_ndimension );
+  if ( dim >= 0 ) P = comm->_processors[dim];
+  if ( P==1 || chunk==0 ) return;
+  deviceVector<T> work((uint64_t)P*chunk);
+  CartesianRingAllGather(comm, buf, chunk, &work[0], dim);
 }
 
 /////////////////////////////////////////////////////////////////////////////
