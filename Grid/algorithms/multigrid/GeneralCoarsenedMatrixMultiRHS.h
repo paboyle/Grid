@@ -533,12 +533,17 @@ public:
     }
 
     // Neighbour table is more complicated
+    // The stencil table is a deviceVector: on a build without unified memory
+    // the host cannot dereference it, so read a host copy.
+    std::vector<GeneralStencilEntry> entries(Stencil._entries.size());
+    acceleratorCopyFromDevice(&Stencil._entries[0],&entries[0],
+			      entries.size()*sizeof(GeneralStencilEntry));
     int32_t j=0; // Interior point counter (unpadded)
     for(int32_t s=0;s<padded_sites;s++){ // D volume, padded
       int ghost_zone=0;
       for(int32_t point = 0 ; point < geom.npoint; point++){
 	int i=s*geom.npoint+point;
-	if( Stencil._entries[i]._wrap ) { // stencil is indexed by the oSite of the D dim grid
+	if( entries[i]._wrap ) { // stencil is indexed by the oSite of the D dim grid
 	  ghost_zone=1; // If general stencil wrapped in any direction, wrap=1
 	}
       }
@@ -546,7 +551,7 @@ public:
       if( ghost_zone==0) {
 	for(int32_t point = 0 ; point < geom.npoint; point++){
 	  int i=s*geom.npoint+point;
- 	  int32_t nbr = Stencil._entries[i]._offset*CComplex::Nsimd(); // oSite -> lSite, D dim
+	  int32_t nbr = entries[i]._offset*CComplex::Nsimd(); // oSite -> lSite, D dim
 	  nbr = nbr*nrhs;                                              // D -> D+1, rhs innermost
 	  GRID_ASSERT(nbr<BLAS_B.size());
 	  CoarseBLASScalar * ptr = (CoarseBLASScalar *)&BLAS_B[nbr];
