@@ -337,6 +337,44 @@ public:
     }
     return tmp;
   }
+  //////////////////////////////////////////////////////////////////////////
+  // ExchangePeriodic into fields the caller keeps.  ExchangePeriodic returns
+  // a new Lattice per decomposed dimension; called on every coarse operator
+  // application that is a device allocation and free per dimension per call,
+  // which the allocation cache cannot absorb when many differently sized
+  // fields are live (a multigrid's levels).  Here stage holds one field per
+  // DECOMPOSED dimension, in order, made once on that dimension's padded grid
+  // and reused (an undecomposed dimension is not padded and needs none); the
+  // return value is the fully padded one.  Every site of each stage is
+  // written on every call (interior by localCopyRegion, faces by
+  // ScatterSlice), so no stale data survives from the previous call.  Same
+  // result as ExchangePeriodic.
+  //////////////////////////////////////////////////////////////////////////
+  template<class vobj>
+  inline const Lattice<vobj> &ExchangePeriodic(const Lattice<vobj> &in,
+					       std::vector<Lattice<vobj> > &stage) const
+  {
+    Coordinate processors=unpadded_grid->_processors;
+    int dims = in.Grid()->Nd();
+    int ndec = 0;
+    for(int d=0;d<dims;d++) if ( processors[d] > 1 ) ndec++;
+    if ( (int)stage.size() != ndec ) {
+      stage.clear();
+      stage.reserve(ndec);
+      for(int d=0;d<dims;d++) if ( processors[d] > 1 ) stage.emplace_back(grids[d]);
+    }
+    const Lattice<vobj> *cur = &in;
+    int s = 0;
+    for(int d=0;d<dims;d++){
+      if ( processors[d] == 1 ) continue;
+      GRID_ASSERT(stage[s].Grid() == grids[d]);
+      stage[s].Checkerboard() = cur->Checkerboard();
+      Face_exchange(*cur,stage[s],d,depth);
+      cur = &stage[s];
+      s++;
+    }
+    return *cur;  // `in` itself when nothing is decomposed
+  }
   // expand up one dim at a time
   template<class vobj>
   inline Lattice<vobj> Expand(int dim, const Lattice<vobj> &in, const CshiftImplBase<vobj> &cshift = CshiftImplDefault<vobj>()) const

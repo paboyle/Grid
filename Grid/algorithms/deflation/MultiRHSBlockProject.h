@@ -110,6 +110,7 @@ public:
   {
     deviceVector<scalar>().swap(BLAS_F);
     deviceVector<scalar>().swap(BLAS_C);
+    InvalidatePointers();
   }
 
   RealD blasNorm2(deviceVector<scalar> &blas)
@@ -144,9 +145,21 @@ public:
     deviceVector<scalar>().swap(BLAS_V);
     deviceVector<scalar>().swap(BLAS_F);
     deviceVector<scalar>().swap(BLAS_C);
+    InvalidatePointers();
+  }
+  // The persistent pointer tables (PersistentPointers) point into BLAS_V/F/C:
+  // invalidate whenever a buffer is freed or the geometry changes.  A freed
+  // buffer can be reallocated at the same address with a different layout.
+  void InvalidatePointers(void)
+  {
+    deviceVector<scalar *>().swap(pVd);
+    deviceVector<scalar *>().swap(pFd);
+    deviceVector<scalar *>().swap(pCd);
+    ptr_nrhs = -1; ptr_V = ptr_F = ptr_C = nullptr;
   }
   void Allocate(int _nbasis,GridBase *_fgrid,GridBase *_cgrid)
   {
+    InvalidatePointers();
     nbasis=_nbasis;
 
     fine_grid=_fgrid;
@@ -841,26 +854,10 @@ public:
     //    std::cout << "BlockProject import fine"<<std::endl;
     ImportFineGridVectors(fine,BLAS_F);
     
-    deviceVector<scalar *> Vd(coarse_vol);
-    deviceVector<scalar *> Fd(coarse_vol);
-    deviceVector<scalar *> Cd(coarse_vol);
-
-    //    std::cout << "BlockProject pointers"<<std::endl;
-    // ONE bulk transfer per table.  acceleratorPut is a *synchronous* 8-byte
-    // hipMemcpy, so the elementwise form emitted 3*coarse_vol of them per call:
-    // a traced run showed 272k hipMemcpy calls costing 4.5 s of API time to move
-    // 0.7 s worth of bytes.  Same fix as BatchedBlas.h's staging rewrite.
-    if ( coarse_vol ) {
-      std::vector<scalar *> hVd(coarse_vol), hFd(coarse_vol), hCd(coarse_vol);
-      for(int c=0;c<coarse_vol;c++){
-	hVd[c] = & BLAS_V[c*nbasis*block_vol*words];
-	hFd[c] = & BLAS_F[c*nrhs*block_vol*words];
-	hCd[c] = & BLAS_C[c*nrhs*nbasis];
-      }
-      acceleratorCopyToDevice(&hVd[0],&Vd[0],coarse_vol*sizeof(scalar *));
-      acceleratorCopyToDevice(&hFd[0],&Fd[0],coarse_vol*sizeof(scalar *));
-      acceleratorCopyToDevice(&hCd[0],&Cd[0],coarse_vol*sizeof(scalar *));
-    }
+    // The pointer tables persist (PersistentPointers): rebuilt only when nrhs
+    // or a buffer's base address changes.
+    PersistentPointers(nrhs);
+    deviceVector<scalar *> &Vd = pVd, &Fd = pFd, &Cd = pCd;
 
     GridBLAS BLAS;
 
@@ -898,25 +895,10 @@ public:
 
     GridBLAS BLAS;
 
-    deviceVector<scalar *> Vd(coarse_vol);
-    deviceVector<scalar *> Fd(coarse_vol);
-    deviceVector<scalar *> Cd(coarse_vol);
-
-    // ONE bulk transfer per table.  acceleratorPut is a *synchronous* 8-byte
-    // hipMemcpy, so the elementwise form emitted 3*coarse_vol of them per call:
-    // a traced run showed 272k hipMemcpy calls costing 4.5 s of API time to move
-    // 0.7 s worth of bytes.  Same fix as BatchedBlas.h's staging rewrite.
-    if ( coarse_vol ) {
-      std::vector<scalar *> hVd(coarse_vol), hFd(coarse_vol), hCd(coarse_vol);
-      for(int c=0;c<coarse_vol;c++){
-	hVd[c] = & BLAS_V[c*nbasis*block_vol*words];
-	hFd[c] = & BLAS_F[c*nrhs*block_vol*words];
-	hCd[c] = & BLAS_C[c*nrhs*nbasis];
-      }
-      acceleratorCopyToDevice(&hVd[0],&Vd[0],coarse_vol*sizeof(scalar *));
-      acceleratorCopyToDevice(&hFd[0],&Fd[0],coarse_vol*sizeof(scalar *));
-      acceleratorCopyToDevice(&hCd[0],&Cd[0],coarse_vol*sizeof(scalar *));
-    }
+    // The pointer tables persist (PersistentPointers): rebuilt only when nrhs
+    // or a buffer's base address changes.
+    PersistentPointers(nrhs);
+    deviceVector<scalar *> &Vd = pVd, &Fd = pFd, &Cd = pCd;
 
     /////////////////////////////////////////
     // Block promote:
@@ -1073,14 +1055,32 @@ public:
     }
   }
 
+  // The tables are kept across calls, so that a project or promote allocates
+  // no device memory for them.  The pointers depend only on nrhs and on the
+  // BLAS_V/F/C base addresses, so the tables are rebuilt only when one of those
+  // changes (a resize that reallocates moves a base) or InvalidatePointers is
+  // called.
+  deviceVector<scalar *> pVd, pFd, pCd;
+  int    ptr_nrhs = -1;
+  scalar *ptr_V = nullptr, *ptr_F = nullptr, *ptr_C = nullptr;
+  void PersistentPointers(int nrhs)
+  {
+    scalar *V = BLAS_V.size() ? &BLAS_V[0] : nullptr;
+    scalar *F = BLAS_F.size() ? &BLAS_F[0] : nullptr;
+    scalar *C = BLAS_C.size() ? &BLAS_C[0] : nullptr;
+    if ( ptr_nrhs == nrhs && ptr_V == V && ptr_F == F && ptr_C == C
+	 && (int64_t)pVd.size() == (int64_t)coarse_vol ) return;
+    pVd.resize(coarse_vol); pFd.resize(coarse_vol); pCd.resize(coarse_vol);
+    BLASPointers(nrhs,pVd,pFd,pCd);
+    ptr_nrhs = nrhs; ptr_V = V; ptr_F = F; ptr_C = C;
+  }
+
   // C_br = V^dag F
   void ProjectBLAS(int nrhs)
   {
     GRID_TRACE("ProjectBLAS");
-    deviceVector<scalar *> Vd(coarse_vol);
-    deviceVector<scalar *> Fd(coarse_vol);
-    deviceVector<scalar *> Cd(coarse_vol);
-    BLASPointers(nrhs,Vd,Fd,Cd);
+    PersistentPointers(nrhs);
+    deviceVector<scalar *> &Vd = pVd, &Fd = pFd, &Cd = pCd;
 
     GridBLAS BLAS;
     int64_t vw = block_vol * words;
@@ -1098,10 +1098,8 @@ public:
   void PromoteBLAS(int nrhs)
   {
     GRID_TRACE("PromoteBLAS");
-    deviceVector<scalar *> Vd(coarse_vol);
-    deviceVector<scalar *> Fd(coarse_vol);
-    deviceVector<scalar *> Cd(coarse_vol);
-    BLASPointers(nrhs,Vd,Fd,Cd);
+    PersistentPointers(nrhs);
+    deviceVector<scalar *> &Vd = pVd, &Fd = pFd, &Cd = pCd;
 
     GridBLAS BLAS;
     int64_t vw = block_vol * words;

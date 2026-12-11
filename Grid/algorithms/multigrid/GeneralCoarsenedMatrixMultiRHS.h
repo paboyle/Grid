@@ -79,6 +79,10 @@ public:
   int                   _Nrhs;
   GridCartesian *       _CoarseGridMulti;   // D+1 dimensional, SetNRHS
   PaddedCell *          CellMulti;          // D+1 dimensional, SetNRHS
+  // The halo-padded input of M, one field per padding stage, made on the first
+  // M after SetGrid and reused, so that an apply allocates no device memory.
+  // Lives on CellMulti's grids, so it is released before CellMulti (ReleaseGrid).
+  std::vector<CoarseVector> PadStage;
 
   deviceVector<calcVector> BLAS_B;
   deviceVector<calcVector> BLAS_C;
@@ -390,6 +394,7 @@ public:
   ///////////////////////////////////////////////////////////////////////////
   void ReleaseGrid(void)
   {
+    PadStage.clear();   // its fields live on CellMulti's grids
     if ( CellMulti != nullptr ) { delete CellMulti; CellMulti = nullptr; }
 
     _CoarseGridMulti = nullptr;  // borrowed, not owned
@@ -1146,8 +1151,9 @@ public:
     // caller's field directly.  lambda scope so the roctx range covers
     // exactly the exchange; the PaddedCellFwd/BwdMPI markers inside it then
     // nest properly.
-    CoarseVector pin = [&](){ GRID_TRACE("CoarseExchange");
-                              return CellMulti->ExchangePeriodic(in); }(); //padded input
+    // Padded into the persistent PadStage fields (no allocation per call).
+    const CoarseVector &pin = [&]() -> const CoarseVector & { GRID_TRACE("CoarseExchange");
+                              return CellMulti->ExchangePeriodic(in,PadStage); }(); //padded input
     t_exch+=usecond();
 
     int npoint = geom.npoint;

@@ -102,6 +102,28 @@ public:
       Linop.Op(in[r],out[r]);
     }
   }
+
+  // Work fields kept across calls and restarts, so that a solve allocates no
+  // device memory per call; re-made only when the grid, Nrhs or mmax change.
+  // Every entry is written before it is read (as the PGCR history rule).
+  // wr: the true residual of operator(); r, Az, q, p: GCRnStep's.
+  GridBase *work_grid = nullptr;
+  std::vector<Field> wr, wres, wAz;
+  std::vector< std::vector<Field> > wq, wp;
+  static void MakeFields(std::vector<Field> &v,GridBase *grid,int n)
+  {
+    v.clear(); v.reserve(n);
+    for(int i=0;i<n;i++) v.emplace_back(grid);   // constructed in place, no copies
+  }
+  void EnsureWork(GridBase *grid,int nrhs)
+  {
+    if ( work_grid == grid && (int)wr.size() == nrhs && (int)wq.size() == mmax ) return;
+    MakeFields(wr,grid,nrhs); MakeFields(wres,grid,nrhs); MakeFields(wAz,grid,nrhs);
+    wq.clear(); wp.clear(); wq.resize(mmax); wp.resize(mmax);
+    for(int m=0;m<mmax;m++){ MakeFields(wq[m],grid,nrhs); MakeFields(wp[m],grid,nrhs); }
+    work_grid = grid;
+  }
+
   void operator()(std::vector<Field> &src,std::vector<Field> &psi){
     RealD cp,ssq,rsq;
     int nrhs=src.size();
@@ -109,7 +131,8 @@ public:
     ssq=vnorm2(src);
     rsq=Tolerance*Tolerance*ssq;
 
-    std::vector<Field> r(nrhs,grid);
+    EnsureWork(grid,nrhs);
+    std::vector<Field> &r = wr;
     GridStopWatch T;
     T.Start();
     steps=0;
@@ -136,9 +159,10 @@ public:
     int nrhs=src.size();
     GridBase *grid=src[0].Grid();
 
-    std::vector<Field> r(nrhs,grid),Az(nrhs,grid);   // Az: restart residual scratch only
-    std::vector< std::vector<Field> > q(mmax,std::vector<Field>(nrhs,grid));
-    std::vector< std::vector<Field> > p(mmax,std::vector<Field>(nrhs,grid));
+    EnsureWork(grid,nrhs);
+    std::vector<Field> &r = wres, &Az = wAz;          // Az: restart residual scratch only
+    std::vector< std::vector<Field> > &q = wq;
+    std::vector< std::vector<Field> > &p = wp;
     std::vector<RealD> qq(mmax);
 
     if (ZeroGuess && FirstCycle) {
@@ -266,12 +290,25 @@ public:
       _CoarseCoarseSolve(CoarseCoarseSolve),
       _Coarse5d(Coarse5d), _CoarseCoarse5d(CoarseCoarse5d), _CoarseCoarseMrhs(CoarseCoarseMrhs), _nrhs(nrhs) {}
   using LinearFunction<CoarseField>::operator();
+  // Work fields kept across calls, so that a coarse V-cycle allocates no
+  // device memory.  Re-made only if the grid changes; every one is written
+  // before it is read.
+  GridBase *work_grid = nullptr;
+  std::unique_ptr<CoarseField> wvec1, wvec2;
+  std::unique_ptr<CoarseCoarseField> wCCsrc, wCCsol;
   virtual void operator()(const CoarseField &in, CoarseField &out) {
     GRID_TRACE("MGCoarseVcycle");
-    CoarseField vec1(in.Grid());
-    CoarseField vec2(in.Grid());
-    CoarseCoarseField CCsrc(_CoarseCoarseMrhs);
-    CoarseCoarseField CCsol(_CoarseCoarseMrhs);
+    if ( work_grid != in.Grid() ) {
+      wvec1.reset(new CoarseField(in.Grid()));
+      wvec2.reset(new CoarseField(in.Grid()));
+      wCCsrc.reset(new CoarseCoarseField(_CoarseCoarseMrhs));
+      wCCsol.reset(new CoarseCoarseField(_CoarseCoarseMrhs));
+      work_grid = in.Grid();
+    }
+    CoarseField &vec1 = *wvec1;
+    CoarseField &vec2 = *wvec2;
+    CoarseCoarseField &CCsrc = *wCCsrc;
+    CoarseCoarseField &CCsol = *wCCsol;
     // The cycle starts from x0 = in, one unit-step Richardson iteration ahead of
     // a zero start; measured, it pays for its apply by cutting Couter steps 22%.
     // x0 is never materialised in out: the operator is applied to in directly and
@@ -335,20 +372,37 @@ public:
     : _FineOperator(FineOp),_PostSmoother(Post),_Projector(Projector),_CoarseSolve(CoarseSolve),
       _CoarseGrid(CoarseGrid),_CoarseGridMrhs(CoarseGridMrhs){}
 
+  // Work fields kept across calls, so that a V-cycle allocates no device
+  // memory; re-made only if the fine grid or Nrhs changes.  Every one is
+  // written before it is read.
+  GridBase *work_grid = nullptr;
+  std::vector<FineField> wvec1, wvec2;
+  std::unique_ptr<CoarseVector> wCsrc, wCsol;
+
   virtual void operator()(std::vector<FineField> &in, std::vector<FineField> &out)
   {
     GRID_TRACE("MGVcycle");
     SetSloppy(SloppyComms);
     int nrhs=in.size(); GridBase *fgrid=in[0].Grid();
-    std::vector<FineField> vec1(nrhs,fgrid),vec2(nrhs,fgrid);
+    if ( work_grid != fgrid || (int)wvec1.size() != nrhs ) {
+      wvec1.clear(); wvec2.clear(); wvec1.reserve(nrhs); wvec2.reserve(nrhs);
+      for(int r=0;r<nrhs;r++){ wvec1.emplace_back(fgrid); wvec2.emplace_back(fgrid); }
+      wCsrc.reset(new CoarseVector(_CoarseGridMrhs));
+      wCsol.reset(new CoarseVector(_CoarseGridMrhs));
+      work_grid = fgrid;
+    }
+    std::vector<FineField> &vec1 = wvec1, &vec2 = wvec2;
     // x0 = in, never materialised in out: the operator is applied to in directly
     // and the copy folds into the add that lands the coarse correction.
     {
       GRID_TRACE("MGFineResidual");
-      for(int r=0;r<nrhs;r++){ _FineOperator.Op(in[r],vec1[r]); sub(vec1[r],in[r],vec1[r]); }
+      for(int r=0;r<nrhs;r++){
+        vec1[r].Checkerboard() = in[r].Checkerboard();   // a kept field carries its last checkerboard
+        _FineOperator.Op(in[r],vec1[r]); sub(vec1[r],in[r],vec1[r]);
+      }
     }
     // fine vector -> D+1 coarse, via the mixed blockProject
-    CoarseVector CsrcMrhs(_CoarseGridMrhs), CsolMrhs(_CoarseGridMrhs);
+    CoarseVector &CsrcMrhs = *wCsrc, &CsolMrhs = *wCsol;
     {
       GRID_TRACE("MGProject");
       _Projector.blockProject(vec1,CsrcMrhs);
