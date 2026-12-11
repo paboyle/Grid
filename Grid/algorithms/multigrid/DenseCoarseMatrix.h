@@ -741,7 +741,7 @@ public:
                        one,  aptrs, (int)N,
                              xptrs, (int)N,
                        zero, cptrs, (int)nrows);
-      BLAS.synchronise();
+      BLAS.streamOrdered();   // the reduction kernel below reads the partials on the GEMM's stream
       ComplexF *pp = &dPartial[0];
       ComplexF *py = &dY[0];
       uint64_t stride = (uint64_t)nrows*MRHS_MAX;
