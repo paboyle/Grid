@@ -90,6 +90,7 @@ public:
   virtual int isIcosahedral(void) { return 0;}
   virtual int isIcosahedralVertex(void) { return 0;}
   virtual int isIcosahedralEdge  (void) { return 0;}
+  virtual int IcosahedralLeadingFlatDimensions(void) const { return 0;}
   virtual int ownsNorthPole(void) const { return 0; };
   virtual int ownsSouthPole(void) const { return 0; };
   virtual int NorthPoleOsite(void) const { return 0; };

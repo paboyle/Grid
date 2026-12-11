@@ -59,6 +59,16 @@ public:
 
   IcosahedralMeshType meshType;
 
+  // Number of flat dimensions placed before the two sphere dimensions (default none).
+  // Dimension order: leading flat dims, L, L, trailing flat dims, patch.
+  // A leading dimension of extent Ls with no SIMD gives a field of Ls copies with the copy index
+  // running fastest: for every outer site, poles included, osite = Ls * (osite without it) + s.
+  int leadingFlat;
+  virtual int IcosahedralLeadingFlatDimensions(void) const override { return leadingFlat; };
+  bool isFlatDimension(int d) const {
+    return (d!=leadingFlat) && (d!=leadingFlat+1) && (d!=_ndimension-1);
+  }
+
   IcosahedralMeshType MeshType(void) { return meshType; };
   
   /////////////////////////////////////////////////////////////////////////
@@ -70,14 +80,14 @@ public:
 		const Coordinate &processor_grid,
 		const GridCartesian &parent) : GridBase(processor_grid,parent,dummy)
   {
-    assert(0); // No subdivision
+    GRID_ASSERT(0); // No subdivision
   }
   GridCartesian(const Coordinate &dimensions,
 		const Coordinate &simd_layout,
 		const Coordinate &processor_grid,
 		const GridCartesian &parent,int &split_rank) : GridBase(processor_grid,parent,split_rank)
   {
-    assert(0); // No subdivision
+    GRID_ASSERT(0); // No subdivision
   }
   */
   /////////////////////////////////////////////////////////////////////////
@@ -86,17 +96,23 @@ public:
   GridCartesianCrossIcosahedron(const Coordinate &dimensions,
 				const Coordinate &simd_layout,
 				const Coordinate &processor_grid,
-				IcosahedralMeshType _meshType) : GridCartesian(dimensions,simd_layout,processor_grid)
+				IcosahedralMeshType _meshType,
+				int _leadingFlat=0) : GridCartesian(dimensions,simd_layout,processor_grid)
   {
     meshType = _meshType;
+    leadingFlat = _leadingFlat;
+    GRID_ASSERT(leadingFlat>=0);
+    GRID_ASSERT(leadingFlat+3<=_ndimension);
+    GRID_ASSERT(dimensions[leadingFlat]==dimensions[leadingFlat+1]);
     Coordinate S2dimensions=dimensions;
     Coordinate S2simd      =simd_layout;
     Coordinate S2procs     =processor_grid;
 
-    assert(simd_layout[0]==1); // Force simd into perpendicular dimensions
-    assert(simd_layout[1]==1); // to avoid pole storage complexity interacting with SIMD.
-    assert(dimensions[_ndimension-1]==IcosahedralPatches);
-    assert(processor_grid[_ndimension-1]<=2); // Keeps the patches that need a pole on the same node
+    GRID_ASSERT(simd_layout[leadingFlat]==1);   // Force simd into perpendicular dimensions
+    GRID_ASSERT(simd_layout[leadingFlat+1]==1); // to avoid pole storage complexity interacting with SIMD.
+    GRID_ASSERT(simd_layout[_ndimension-1]==1); // The patch index selects the connectivity and cannot be a SIMD lane
+    GRID_ASSERT(dimensions[_ndimension-1]==IcosahedralPatches);
+    GRID_ASSERT(processor_grid[_ndimension-1]<=2); // Keeps the patches that need a pole on the same node
 
     // Save a copy of the basic cartesian initialisation volume
     cartesianOsites = this->_osites;
@@ -104,6 +120,14 @@ public:
     // allocate the pole storage if we are seeking vertex domain data
     if ( meshType == IcosahedralVertices ) {
       InitPoles();
+    } else {
+      // The edge mesh has no pole storage
+      hasNorthPole   =0;
+      hasSouthPole   =0;
+      northPoleOsite =0;
+      southPoleOsite =0;
+      northPoleOsites=0;
+      southPoleOsites=0;
     }
   }
 
@@ -137,10 +161,11 @@ public:
     Coordinate ocoor;
     int64_t pole_idx;
     int Ndm1 = this->Nd()-1;
-    for(int d=2;d<Ndm1;d++){
-      int dd=d-2;
-      rdims.push_back(this->_rdimensions[d]);
-      ocoor.push_back(Coor[d]%this->_rdimensions[d]);
+    for(int d=0;d<Ndm1;d++){
+      if ( isFlatDimension(d) ) {
+	rdims.push_back(this->_rdimensions[d]);
+	ocoor.push_back(Coor[d]%this->_rdimensions[d]);
+      }
     }
     Lexicographic::IndexFromCoor(ocoor,pole_idx,rdims);
     return pole_idx;
@@ -166,10 +191,12 @@ public:
     // Add the extra pole storage
     ///////////////////////
     // Vertices = 1x LxLx D1...Dn + 2.D1...Dn
-    // Start after the LxL and don't include the 10 patch dim
+    // All the flat dimensions: not the LxL and not the 10 patch dim
     int OrthogSize = 1;
-    for (int d = 2; d < Ndm1; d++) {
-      OrthogSize *= _gdimensions[d];
+    for (int d = 0; d < Ndm1; d++) {
+      if ( isFlatDimension(d) ) {
+	OrthogSize *= _gdimensions[d];
+      }
     }
     _fsites += OrthogSize*2;
     _gsites += OrthogSize*2;
@@ -178,8 +205,10 @@ public:
     // If the leading LxL are simd-ized, the vector objects will contain "redundant" lanes
     // which should contain identical north (south) pole data
     OrthogSize = 1;
-    for (int d = 2; d < Ndm1; d++) {
-      OrthogSize *= _rdimensions[d];
+    for (int d = 0; d < Ndm1; d++) {
+      if ( isFlatDimension(d) ) {
+	OrthogSize *= _rdimensions[d];
+      }
     }
 
     // Grow the local volume to hold pole data
@@ -188,8 +217,8 @@ public:
     Coordinate pcoor = this->ThisProcessorCoor();
     Coordinate pgrid = this->ProcessorGrid();
 
-    const int xdim=0;
-    const int ydim=1;
+    const int xdim=leadingFlat;
+    const int ydim=leadingFlat+1;
     /*
      *
      *  /\/\/\/\/\
