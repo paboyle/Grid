@@ -59,6 +59,7 @@ template<class iobj> inline void LatticeCoordinate(Lattice<iobj> &l,int mu)
   }
 
   if (grid->isIcosahedralVertex()) {
+    GRID_ASSERT(grid->IcosahedralLeadingFlatDimensions()==0); // pole coordinates here assume the sphere dimensions come first
     uint64_t psites=1;
     Coordinate perpdims;
     typename iobj::scalar_object ss;
@@ -98,6 +99,7 @@ template<class iobj> inline void LatticePole(Lattice<iobj> &l,NorthSouth pole)
   assert(grid->isIcosahedralVertex());
   
   if (grid->isIcosahedralVertex()) {
+    GRID_ASSERT(grid->IcosahedralLeadingFlatDimensions()==0); // pole coordinates here assume the sphere dimensions come first
     uint64_t psites=1;
     Coordinate perpdims;
     sobj ss;

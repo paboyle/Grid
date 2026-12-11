@@ -161,6 +161,7 @@ void peekPole(sobj &s,const Lattice<vobj> &l,const Coordinate &orthog,NorthSouth
 
   assert(grid->isIcosahedral());
   assert(grid->isIcosahedralVertex());
+  GRID_ASSERT(grid->IcosahedralLeadingFlatDimensions()==0); // pole coordinates here assume the sphere dimensions come first
 
   int Nsimd = grid->Nsimd();
 
@@ -222,6 +223,7 @@ void pokePole(const sobj &s,Lattice<vobj> &l,const Coordinate &orthog,NorthSouth
 
   assert(grid->isIcosahedral());
   assert(grid->isIcosahedralVertex());
+  GRID_ASSERT(grid->IcosahedralLeadingFlatDimensions()==0); // pole coordinates here assume the sphere dimensions come first
 
   grid->Broadcast(grid->BossRank(),s);
 
@@ -291,6 +293,7 @@ void peekLocalPole(sobj &s,const Lattice<vobj> &l,const Coordinate &orthog,North
 
   assert(grid->isIcosahedral());
   assert(grid->isIcosahedralVertex());
+  GRID_ASSERT(grid->IcosahedralLeadingFlatDimensions()==0); // pole coordinates here assume the sphere dimensions come first
 
   int Nsimd = grid->Nsimd();
 
@@ -349,6 +352,7 @@ void pokeLocalPole(const sobj &s,Lattice<vobj> &l,const Coordinate &orthog,North
 
   assert(grid->isIcosahedral());
   assert(grid->isIcosahedralVertex());
+  GRID_ASSERT(grid->IcosahedralLeadingFlatDimensions()==0); // pole coordinates here assume the sphere dimensions come first
 
   int Nsimd = grid->Nsimd();
   int rank;

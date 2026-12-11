@@ -392,6 +392,7 @@ template<class vobj> std::ostream& operator<< (std::ostream& stream, const Latti
     stream<<ss<<std::endl;
   }
   if ( o.Grid()->isIcosahedralVertex() ) {
+    GRID_ASSERT(o.Grid()->IcosahedralLeadingFlatDimensions()==0); // pole coordinates here assume the sphere dimensions come first
     uint64_t psites=1;
     Coordinate perpdims;
     for(int d=2;d<o.Grid()->_ndimension-1;d++){
