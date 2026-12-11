@@ -33,10 +33,12 @@ Author: Peter Boyle <pboyle@bnl.gov>
 // The force predicts S2 - S1 to O(eps^3).
 //
 // Runs on a copy of U, so the caller's field is unchanged. Returns S2 - S1 - dSpred for
-// the caller to assert on; halving eps should reduce it by about 8.
+// the caller to assert on; halving eps should reduce it by about 8. If dS_out is given,
+// S2 - S1 is stored there, for a discrepancy relative to dS.
 /////////////////////////////////////////////////////////////////////////////////////////////
 template<class Gimpl>
-RealD ForceTest(Action<LatticeGaugeField> &action,LatticeGaugeField & Uin,MomentumFilterBase<LatticeGaugeField> &Filter,RealD eps=0.005)
+RealD ForceTest(Action<LatticeGaugeField> &action,LatticeGaugeField & Uin,MomentumFilterBase<LatticeGaugeField> &Filter,RealD eps=0.005,
+                RealD *dS_out=nullptr)
 {
   GridBase *UGrid = Uin.Grid();
 
@@ -106,6 +108,7 @@ RealD ForceTest(Action<LatticeGaugeField> &action,LatticeGaugeField & Uin,Moment
   std::cout<< GridLogMessage << "*********************************************************"<<std::endl;
   std::cout<< GridLogMessage << "Done" <<std::endl;
   std::cout << GridLogMessage << "*********************************************************"<<std::endl;
+  if ( dS_out ) *dS_out = S2-S1;
   return diff;
 }
 
