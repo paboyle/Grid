@@ -49,13 +49,10 @@ Author: paboyle <paboyle@ph.ed.ac.uk>
 #else
 #include <sys/syscall.h>
 #endif
-#ifdef __x86_64__
-#ifdef GRID_CUDA
-accelerator_inline uint64_t __rdtsc(void) {  return 0; }
-accelerator_inline uint64_t __rdpmc(int ) {  return 0; }
-#else
+// The x86 time-stamp and performance counters (__rdtsc, __rdpmc) for PmuStat (Stat.cc), which
+// reads them only in builds without CUDA.
+#if defined(__x86_64__) && !defined(GRID_CUDA)
 #include <x86intrin.h>
-#endif
 #endif
 
 NAMESPACE_BEGIN(Grid);

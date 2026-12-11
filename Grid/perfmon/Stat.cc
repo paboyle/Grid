@@ -53,7 +53,7 @@ void PmuStat::print(void)
 }
 void PmuStat::start(void)
 {
-#ifdef __x86_64__
+#if defined(__x86_64__) && !defined(GRID_CUDA)
   pmu_start();
   ++count;
   xmemctrs(&mrstart, &mwstart);
@@ -62,7 +62,7 @@ void PmuStat::start(void)
 }
 void PmuStat::enter(int t)
 {
-#ifdef __x86_64__
+#if defined(__x86_64__) && !defined(GRID_CUDA)
   counters[0][t] = __rdpmc(0);
   counters[1][t] = __rdpmc(1);
   counters[2][t] = __rdpmc((1<<30)|0);
@@ -73,7 +73,7 @@ void PmuStat::enter(int t)
 }
 void PmuStat::exit(int t)
 {
-#ifdef __x86_64__
+#if defined(__x86_64__) && !defined(GRID_CUDA)
   counters[0][t] = __rdpmc(0) - counters[0][t];
   counters[1][t] = __rdpmc(1) - counters[1][t];
   counters[2][t] = __rdpmc((1<<30)|0) - counters[2][t];
@@ -84,7 +84,7 @@ void PmuStat::exit(int t)
 }
 void PmuStat::accum(int nthreads)
 {
-#ifdef __x86_64__
+#if defined(__x86_64__) && !defined(GRID_CUDA)
   tend = __rdtsc();
   xmemctrs(&mrend, &mwend);
   pmu_stop();
