@@ -32,7 +32,7 @@ NAMESPACE_BEGIN(Grid);
 struct IcosahedralStencilEntry { 
   uint64_t _offset;            // 8 bytes 
   uint8_t _is_local;           // is this with our lattice array (else in a comms buf)
-  uint8_t _adjoint;            // is this with our lattice array (else in a comms buf)
+  uint8_t _adjoint;            // the neighbouring link is traversed backwards: take its adjoint
   uint8_t _polarisation;       // which lorentz index on the neighbours patch
   uint8_t _missing_link;       // 
   uint8_t _permute;            // did this wrap (in T-direction)
@@ -59,6 +59,8 @@ class IcosahedralStencilView {
     return & this->_entries_p[point+this->_npoints*osite]; 
   }
   void ViewClose(void){};
+  size_t size() { return 0; };
+  uint64_t & operator[](size_t i) { static uint64_t v=0; return v; };
 };
 
 ////////////////////////////////////////
@@ -86,7 +88,21 @@ public:
   //
   // If needing edge mesh "neigbours" to assemble loops we must find the mapping of a forward link
   // to a corresponding "backward link" on the pole
-  deviceVector<IcosahedralStencilEntry>  _entries;
+  // The table is assembled on the host and copied to the device once complete
+  std::vector<IcosahedralStencilEntry>   _entries;
+  deviceVector<IcosahedralStencilEntry>  _entries_device;
+
+  void CopyEntriesToDevice(void)
+  {
+    _entries_device.resize(_entries.size());
+    acceleratorCopyToDevice(&_entries[0],&_entries_device[0],_entries.size()*sizeof(IcosahedralStencilEntry));
+    this->_entries_p = &_entries_device[0];
+  }
+  // Host side read of the table, e.g. to enumerate neighbours when filling coefficient fields
+  const IcosahedralStencilEntry * GetHostEntry(int point,int osite) const {
+    return & this->_entries[point+this->_npoints*osite];
+  }
+
 
   
   void GetNbrForPlusX(GridBase *grid,Coordinate &Coor,Coordinate &NbrCoor, int &isPole)
@@ -108,7 +124,7 @@ public:
       return;
     }
     if ( north ) {
-      assert(Coor[0]==(L-1));
+      GRID_ASSERT(Coor[0]==(L-1));
       // Simple connect to southern neighbour tile
       NbrCoor[0]=0;
       NbrCoor[nd-1]=periAdd(HemiPatch,+1,HemiPatches) + SouthernHemisphere;
@@ -119,7 +135,7 @@ public:
     // Can store the rotation of polarisation here: get xdir instead of ydir and must take adjoint
     ////////////////////////////////////////////////////////////
     if ( south ) {
-      assert(Coor[0]==(L-1));
+      GRID_ASSERT(Coor[0]==(L-1));
       if ( Coor[1] == 0 ) {
 	isPole = 1;
 	NbrCoor[0] = (L-1); // Coordinate of the edge graph site holding the edge for other vertex in pole triangle
@@ -133,7 +149,7 @@ public:
 	return;
       }
     }
-    assert(0);
+    GRID_ASSERT(0);
   }
   void GetNbrForPlusY(GridBase *grid,Coordinate &Coor,Coordinate &NbrCoor, int &isPole)
   {
@@ -155,7 +171,7 @@ public:
     }
     if ( south ) {
       // Simple connect to northern neighbour tile
-      assert(Coor[1]==(L-1));
+      GRID_ASSERT(Coor[1]==(L-1));
       NbrCoor[1]=0;
       NbrCoor[nd-1]=HemiPatch + NorthernHemisphere;
       return;
@@ -167,7 +183,7 @@ public:
     // Or write a 'double store' method to move edge graph to a vertex graph with all fermion transports
     ////////////////////////////////////////////////////////////
     if ( north ) {
-      assert(Coor[1]==(L-1));
+      GRID_ASSERT(Coor[1]==(L-1));
       if ( Coor[0] == 0 ) {
 	isPole = 1;
 	NbrCoor[1] = (L-1); // Coordinate of the edge graph site holding the edge for other vertex in pole triangle
@@ -181,7 +197,7 @@ public:
 	return;
       }
     }
-    assert(0);
+    GRID_ASSERT(0);
   }
   // Missing links are at (0,0) on local patch coordinates in -diagonal direction 
   // We are here returning VERTEX grid coordinates.
@@ -202,7 +218,7 @@ public:
       return;
     }
     if ( south ) {
-      assert(Coor[0]==0);
+      GRID_ASSERT(Coor[0]==0);
       // Simple connect to northern neighbour tile
       NbrCoor[0]=L-1;
       NbrCoor[nd-1]=periAdd(HemiPatch,-1,HemiPatches) + NorthernHemisphere;
@@ -214,7 +230,7 @@ public:
 	NbrCoor[nd-1]=periAdd(HemiPatch,-1,HemiPatches) + NorthernHemisphere;
 	return;
     }      
-    assert(0);
+    GRID_ASSERT(0);
   }
   
   void GetNbrForMinusY(GridBase *grid,Coordinate &Coor,Coordinate &NbrCoor)
@@ -234,7 +250,7 @@ public:
       return;
     }
     if ( north ) {
-      assert(Coor[1]==0);
+      GRID_ASSERT(Coor[1]==0);
       // Simple connect to northern neighbour tile
       NbrCoor[1]=L-1;
       NbrCoor[nd-1]=HemiPatch + SouthernHemisphere;
@@ -246,7 +262,7 @@ public:
 	NbrCoor[nd-1]=periAdd(HemiPatch,-1,HemiPatches) + SouthernHemisphere;
 	return;
     }      
-    assert(0);
+    GRID_ASSERT(0);
   }
   void GetNbrForMinusDiagonal(GridBase *grid,Coordinate &Coor,Coordinate &NbrCoor,int &missingLink)
   {
@@ -282,13 +298,13 @@ public:
 	return;
       } else {
         // We are on the -y edge and NOT bottom left corner; Nbr is in the patch LEFT
-	assert( (Coor[0]>0) && (Coor[1]==0) );
+	GRID_ASSERT( (Coor[0]>0) && (Coor[1]==0) );
 	NbrCoor[nd-1] = HemiPatch + SouthernHemisphere; // Map from north to south
 	NbrCoor[0]=Coor[0]-1;
 	NbrCoor[1]=(L-1);
 	return;
       }
-      assert(0);
+      GRID_ASSERT(0);
     }
     if ( south ) {
       // We are on the -y edge
@@ -299,15 +315,15 @@ public:
 	return;
       } else {
       // We are on the -x edge and NOT bottom left corner; Nbr is in the patch LEFT
-	assert( (Coor[0]==0) && (Coor[1]>0) );
+	GRID_ASSERT( (Coor[0]==0) && (Coor[1]>0) );
 	NbrCoor[nd-1] = periAdd(HemiPatch,-1,HemiPatches) + NorthernHemisphere; // south to north
 	NbrCoor[0]=(L-1);
 	NbrCoor[1]= Coor[1]-1;
 	return;
       }
-      assert(0);
+      GRID_ASSERT(0);
     }
-    assert(0);
+    GRID_ASSERT(0);
   }
   void GetNbrForPlusDiagonal(GridBase *grid,Coordinate &Coor,Coordinate &NbrCoor)
   {
@@ -338,13 +354,13 @@ public:
 	return;
       } else {
       // Else we are on the +x edge, not top right corner
-	assert( Coor[0]==(L-1) && Coor[1]<(L-1) );
+	GRID_ASSERT( Coor[0]==(L-1) && Coor[1]<(L-1) );
 	NbrCoor[nd-1] = periAdd(HemiPatch,+1,HemiPatches) + SouthernHemisphere;
 	NbrCoor[0]=0;
 	NbrCoor[1]=Coor[1]+1;
 	return;
       }
-      assert(0);
+      GRID_ASSERT(0);
     }
 
     if ( south ) {
@@ -356,15 +372,15 @@ public:
 	return;
       } else { 
       // We are on the +y edge and NOT top right corner; Nbr is in the patch UP
-	assert( (Coor[1]==L-1) && (Coor[0]<(L-1)) );
+	GRID_ASSERT( (Coor[1]==L-1) && (Coor[0]<(L-1)) );
 	NbrCoor[nd-1] = HemiPatch + NorthernHemisphere;
 	NbrCoor[0]=Coor[0]+1;
 	NbrCoor[1]=0;
 	return;
       }
-      assert(0);
+      GRID_ASSERT(0);
     }
-    assert(0);
+    GRID_ASSERT(0);
   }
   
   void  TestGeometry(void)
@@ -441,7 +457,7 @@ public:
 	xyd_count++;
       }
       for(int d=0;d<DiagCoor.size();d++) {
-	assert(DiagCoor[d]==YpXpCoor[d]);
+	GRID_ASSERT(DiagCoor[d]==YpXpCoor[d]);
       }
 
       Coordinate YpCoor;
@@ -468,13 +484,13 @@ public:
 	std::cout <<GridLogDebug << "Forward yxd triangle "<<Coor<<"-"<<YpCoor<<"-"<<XpYpCoor<<" should be " <<DiagCoor<<std::endl;
       }
       for(int d=0;d<DiagCoor.size();d++) {
-	assert(DiagCoor[d]==XpYpCoor[d]);
+	GRID_ASSERT(DiagCoor[d]==XpYpCoor[d]);
       }
     }
     std::cout << GridLogMessage<< " xyd_count "<<xyd_count<<" + poles_count "<<xyd_pole_count<<" expect "<<triangle_ref<<" triangles "<<std::endl;
     std::cout << GridLogMessage<<" yxd_count "<<yxd_count<<" + poles_count "<<yxd_pole_count<<" expect "<<triangle_ref<<" triangles "<<std::endl;
-    assert(xyd_count+xyd_pole_count == triangle_ref);
-    assert(yxd_count+yxd_pole_count == triangle_ref);
+    GRID_ASSERT(xyd_count+xyd_pole_count == triangle_ref);
+    GRID_ASSERT(yxd_count+yxd_pole_count == triangle_ref);
     std::cout << GridLogMessage<< "------------------------------------"<<std::endl;
     std::cout << GridLogMessage<< "testing -diag +x+y = identity"<<std::endl;
     std::cout << GridLogMessage<< "testing -diag +y+x = identity"<<std::endl;
@@ -522,7 +538,7 @@ public:
 	
 	if ( DmHemiPatch != HemiPatch && north ) {
 	  GetNbrForPlusDiagonal(grid,DmCoor,XpDmCoor);
-	  GetNbrForPlusY(grid,XpDmCoor,YpXpDmCoor,isPole); assert(!isPole);
+	  GetNbrForPlusY(grid,XpDmCoor,YpXpDmCoor,isPole); GRID_ASSERT(!isPole);
 
 	  GetNbrForMinusX(grid,DmCoor,YpDmCoor);
 	  GetNbrForPlusDiagonal(grid,YpDmCoor,XpYpDmCoor);
@@ -530,36 +546,36 @@ public:
 	  dmyx_count_special++;
 	} else if ( DmPatch == periAdd(HemiPatch,-1,HemiPatches) && south ) {
 	  GetNbrForPlusDiagonal(grid,DmCoor,YpDmCoor);
-	  GetNbrForPlusX(grid,YpDmCoor,XpYpDmCoor,isPole); assert(!isPole);
+	  GetNbrForPlusX(grid,YpDmCoor,XpYpDmCoor,isPole); GRID_ASSERT(!isPole);
 
 	  GetNbrForMinusY(grid,DmCoor,XpDmCoor);
 	  GetNbrForPlusDiagonal(grid,XpDmCoor,YpXpDmCoor);
 	  dmxy_count_special++;
 	  dmyx_count_special++;
 	} else {
-	  GetNbrForPlusX(grid,DmCoor,XpDmCoor,isPole); assert(!isPole);
-	  GetNbrForPlusY(grid,XpDmCoor,YpXpDmCoor,isPole); assert(!isPole);
+	  GetNbrForPlusX(grid,DmCoor,XpDmCoor,isPole); GRID_ASSERT(!isPole);
+	  GetNbrForPlusY(grid,XpDmCoor,YpXpDmCoor,isPole); GRID_ASSERT(!isPole);
 
-	  GetNbrForPlusY(grid,DmCoor,YpDmCoor,isPole); assert(!isPole);
-	  GetNbrForPlusX(grid,YpDmCoor,XpYpDmCoor,isPole); assert(!isPole);
+	  GetNbrForPlusY(grid,DmCoor,YpDmCoor,isPole); GRID_ASSERT(!isPole);
+	  GetNbrForPlusX(grid,YpDmCoor,XpYpDmCoor,isPole); GRID_ASSERT(!isPole);
 	  dmxy_count++;
 	  dmyx_count++;
 	}
 	std::cout<< GridLogDebug << Coor<<" DmXpYp triangle YpXpDm"<<YpXpDmCoor<<"-XpDm"<<XpDmCoor<<"-Dm"<<DmCoor<<" should be " <<Coor<<std::endl;
 	for(int d=0;d<Coor.size();d++) {
-	  assert(Coor[d]==YpXpDmCoor[d]);
+	  GRID_ASSERT(Coor[d]==YpXpDmCoor[d]);
 	}
 
 	std::cout << GridLogDebug<< Coor<<"DmXpYp triangle XpYpDm"<<XpYpDmCoor<<"-YpDm"<<YpDmCoor<<"-Dm"<<DmCoor<<" should be " <<Coor<<std::endl;
 	for(int d=0;d<Coor.size();d++) {
-	  assert(Coor[d]==XpYpDmCoor[d]);
+	  GRID_ASSERT(Coor[d]==XpYpDmCoor[d]);
 	}
       }
     }
     std::cout <<GridLogMessage<<" dmxy_count "<<dmxy_count<<" + special "<<dmxy_count_special<<" + missing "<<num_missing<<" expect "<<triangle_ref<<" triangles "<<std::endl;
     std::cout <<GridLogMessage<<" dmyx_count "<<dmyx_count<<" + special "<<dmyx_count_special<<" + missing "<<num_missing<<" expect "<<triangle_ref<<" triangles "<<std::endl;
-    assert(dmxy_count + dmxy_count_special + num_missing == triangle_ref);
-    assert(dmyx_count + dmyx_count_special + num_missing == triangle_ref);
+    GRID_ASSERT(dmxy_count + dmxy_count_special + num_missing == triangle_ref);
+    GRID_ASSERT(dmyx_count + dmyx_count_special + num_missing == triangle_ref);
     
     std::cout << GridLogMessage<< "*************************************"<<std::endl;
     std::cout << GridLogMessage<< " Icosahedral Stencil Geometry Test Complete"<<std::endl;
@@ -569,10 +585,13 @@ public:
   {
     this->_grid          = grid;
     this->_vertexgrid    = vertexgrid;
-    assert(grid->ProcessorCount() ==1);
+    GRID_ASSERT(grid->ProcessorCount() ==1);
+    // A field with a leading dimension uses the stencil of the grid without it: site = Ls * site + s
+    GRID_ASSERT(grid->IcosahedralLeadingFlatDimensions()==0);
+    GRID_ASSERT(vertexgrid->IcosahedralLeadingFlatDimensions()==0);
     // Loop over L^2 x T x npatch and the
-    assert(grid->isIcosahedral());
-    assert(grid->isIcosahedral());
+    GRID_ASSERT(grid->isIcosahedral());
+    GRID_ASSERT(grid->isIcosahedral());
   }
   ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
   // VertexInputs = true  implies the neighbour has vertex support
@@ -606,7 +625,6 @@ public:
     } else {
       this->_entries.resize(this->_npoints * cart_sites);
     }
-    this->_entries_p = &_entries[0];
 
     int nd = grid->Nd();
     int L  = grid->LocalDimensions()[0];
@@ -632,11 +650,11 @@ public:
       ////////////////////////////////////////////////
       grid->oCoorFromOindex(Coor,site);
       NbrCoor = Coor;
-      assert( grid->LocalDimensions()[1]==grid->LocalDimensions()[0]);
-      assert( grid->_simd_layout[0]==1); // Cannot vectorise in these dims
-      assert( grid->_simd_layout[1]==1);
-      assert( grid->_processors[0]==1); // Cannot mpi distribute in these dims
-      assert( grid->_processors[1]==1);
+      GRID_ASSERT( grid->LocalDimensions()[1]==grid->LocalDimensions()[0]);
+      GRID_ASSERT( grid->_simd_layout[0]==1); // Cannot vectorise in these dims
+      GRID_ASSERT( grid->_simd_layout[1]==1);
+      GRID_ASSERT( grid->_processors[0]==1); // Cannot mpi distribute in these dims
+      GRID_ASSERT( grid->_processors[1]==1);
 
       int Patch = Coor[nd-1];
       int HemiPatch = Patch%HemiPatches;
@@ -646,8 +664,8 @@ public:
       int isPoleY;
       int isPoleX;
       int missingLink;
-      assert(Patch<IcosahedralPatches);
-      assert((north==1)||(south==1));
+      GRID_ASSERT(Patch<IcosahedralPatches);
+      GRID_ASSERT((north==1)||(south==1));
 
       /*
        * Just get all six neighbours (if present).
@@ -707,7 +725,7 @@ public:
 	}
 	SE._polarisation = IcosahedronPatchY;
 	SE._adjoint      = false;
-	acceleratorPut(this->_entries[lexXp],SE);
+	this->_entries[lexXp] = SE;
 	////////////////////////////////////////////////
 	// for YpCoor
 	////////////////////////////////////////////////
@@ -720,7 +738,7 @@ public:
 	}
 	SE._polarisation = IcosahedronPatchX;
 	SE._adjoint      = false;
-	acceleratorPut(this->_entries[lexYp],SE);
+	this->_entries[lexYp] = SE;
       } else { // Neighbour will be a forward edge and connection may be more complicated
 	////////////////////////////////////////////////
 	// XpCoor stencil entry
@@ -738,7 +756,7 @@ public:
 	  SE._polarisation = IcosahedronPatchX;
 	  SE._adjoint      = true;
 	}
-	acceleratorPut(this->_entries[lexXp],SE);
+	this->_entries[lexXp] = SE;
 	////////////////////////////////////////////////
 	// for YpCoor
 	////////////////////////////////////////////////
@@ -752,7 +770,7 @@ public:
 	  SE._polarisation = IcosahedronPatchY;
 	  SE._adjoint      = true;
 	}
-	acceleratorPut(this->_entries[lexYp],SE);
+	this->_entries[lexYp] = SE;
       }
 
       SE._adjoint      = false;
@@ -767,7 +785,7 @@ public:
       if ( XmHemiPatch != HemiPatch && north ) {
 	SE._polarisation = IcosahedronPatchY; // nbrs Y instead of diagonal in North hemisphere exceptional case
       }
-      acceleratorPut(this->_entries[lexXm],SE);
+      this->_entries[lexXm] = SE;
       
       ////////////////////////////////////////////////
       // for YmCoor
@@ -777,7 +795,7 @@ public:
       if ( YmHemiPatch != HemiPatch && south ) {
 	SE._polarisation = IcosahedronPatchX;   // Basis rotates
       }
-      acceleratorPut(this->_entries[lexYm],SE);
+      this->_entries[lexYm] = SE;
       
       /////////////////////////////////////////////////////////////////////
       // for DpCoor ; never needed for staples, only for vertex diff ops
@@ -785,7 +803,7 @@ public:
       /////////////////////////////////////////////////////////////////////
       SE._offset       = grid->oIndex(DpCoor);
       SE._polarisation = IcosahedronPatchDiagonal; // should ignore
-      acceleratorPut(this->_entries[lexDp],SE);
+      this->_entries[lexDp] = SE;
     
       /////////////////////////////////////////////////////////////////////
       // for DmCoor ; never needed for staples, only for vertex diff ops
@@ -801,18 +819,18 @@ public:
         SE._polarisation = IcosahedronPatchY;   // Basis rotates
       }
       SE._missing_link = missingLink;
-      acceleratorPut(this->_entries[lexDm],SE);
+      this->_entries[lexDm] = SE;
       /////////////////////////////////////////////////////////////////////
       // for Tp/mCoor 
       /////////////////////////////////////////////////////////////////////
       SE._polarisation = 0;
       SE._offset       = grid->oIndex(TpCoor);
       SE._permute      = permuteTp;
-      acceleratorPut(this->_entries[lexTp],SE);
+      this->_entries[lexTp] = SE;
 
       SE._offset       = grid->oIndex(TmCoor);
       SE._permute      = permuteTm;
-      acceleratorPut(this->_entries[lexTm],SE);
+      this->_entries[lexTm] = SE;
       SE._permute      = 0;
     }
 
@@ -832,15 +850,15 @@ public:
 
 	    SE._offset       = site;
 	    SE._is_local     = true;
-	    SE._polarisation = IcosahedronPatchX;  // ignored
-	    SE._adjoint      = false;              // ignored
+	    SE._polarisation = IcosahedronPatchX;  // the link from this site into the pole; used by the pole staple and double store
+	    SE._adjoint      = false;
 	    SE._missing_link = false;
 	    SE._permute=0;
-	    acceleratorPut(this->_entries[lex],SE);
+	    this->_entries[lex] = SE;
 	    
 	    int64_t lex5      = pole_site*np+5; // We miss the backwards link
 	    SE._missing_link = true;
-	    acceleratorPut(this->_entries[lex5],SE);
+	    this->_entries[lex5] = SE;
 
 	    int tdim = 2;
 	    int Rt = vertexgrid->_rdimensions[tdim];
@@ -853,7 +871,7 @@ public:
 	    nbr_pole_site = vertexgrid->PoleSiteForOcoor(tCoor);
 	    SE._offset = nbr_pole_site;
 	    SE._permute= permute;
-	    acceleratorPut(this->_entries[lex],SE);
+	    this->_entries[lex] = SE;
 
 	    lex = pole_site*np+7;// tm
 	    tCoor = Coor;
@@ -862,7 +880,7 @@ public:
 	    nbr_pole_site = vertexgrid->PoleSiteForOcoor(tCoor);
 	    SE._offset = nbr_pole_site;
 	    SE._permute= permute;
-	    acceleratorPut(this->_entries[lex],SE);
+	    this->_entries[lex] = SE;
 
 	  }
 	}
@@ -880,15 +898,15 @@ public:
 	    //	    std::cout << "Coor "<<Coor<<" connects to north pole_site "<<pole_site<<std::endl;
 	    SE._offset       = site;
 	    SE._is_local     = true;
-	    SE._polarisation = IcosahedronPatchY;  // ignored
-	    SE._adjoint      = false;              // ignored
+	    SE._polarisation = IcosahedronPatchY;  // the link from this site into the pole; used by the pole staple and double store
+	    SE._adjoint      = false;
 	    SE._missing_link = false;
 	    SE._permute=0;
-	    acceleratorPut(this->_entries[lex],SE);
+	    this->_entries[lex] = SE;
 	    
 	    int64_t lex5     = pole_site*np+5; // We miss the backwards link
 	    SE._missing_link = true;
-	    acceleratorPut(this->_entries[lex5],SE);
+	    this->_entries[lex5] = SE;
 
 	    int tdim = 2;
 	    int Rt = vertexgrid->_rdimensions[tdim];
@@ -902,7 +920,7 @@ public:
 	    nbr_pole_site = vertexgrid->PoleSiteForOcoor(tCoor);
 	    SE._offset = nbr_pole_site;
 	    SE._permute= permute;
-	    acceleratorPut(this->_entries[lex],SE);
+	    this->_entries[lex] = SE;
 	    //	    std::cout << " Put nbr "<<SE._offset<<" for north site "<<lex<<std::endl;
 	    
 	    lex = pole_site*np+7;// tm
@@ -911,13 +929,14 @@ public:
 	    nbr_pole_site = vertexgrid->PoleSiteForOcoor(tCoor);
 	    SE._offset = nbr_pole_site;
 	    SE._permute= permute;
-	    acceleratorPut(this->_entries[lex],SE);
+	    this->_entries[lex] = SE;
 	    //	    std::cout << " Put nbr "<<SE._offset<<" for north site "<<lex<<std::endl;
 	    
 	  }
 	}
       }
     }
+    CopyEntriesToDevice();
   }
     /*************************************************************
      * For gauge action implementation
@@ -930,8 +949,6 @@ public:
     int osites  = grid->oSites();
 
     uint64_t cart_sites = grid->CartesianOsites();
-    uint64_t Npole_sites = grid->NorthPoleOsites();
-    uint64_t Spole_sites = grid->SouthPoleOsites();
     Coordinate pcoor = grid->ThisProcessorCoor();
     Coordinate pgrid = grid->ProcessorGrid();
 
@@ -940,7 +957,6 @@ public:
      */
     this->_npoints=2; // Move to template param?
     this->_entries.resize(this->_npoints * cart_sites);
-    this->_entries_p = &_entries[0];
 
     for(uint64_t site=0;site<cart_sites; site ++) {
 
@@ -958,11 +974,11 @@ public:
       // Outer index of neighbour Offset calculation
       ////////////////////////////////////////////////
       grid->oCoorFromOindex(Coor,site);
-      assert( grid->LocalDimensions()[1]==grid->LocalDimensions()[0]);
-      assert( grid->_simd_layout[0]==1); // Cannot vectorise in these dims
-      assert( grid->_simd_layout[1]==1);
-      assert( grid->_processors[0]==1); // Cannot mpi distribute in these dims
-      assert( grid->_processors[1]==1);
+      GRID_ASSERT( grid->LocalDimensions()[1]==grid->LocalDimensions()[0]);
+      GRID_ASSERT( grid->_simd_layout[0]==1); // Cannot vectorise in these dims
+      GRID_ASSERT( grid->_simd_layout[1]==1);
+      GRID_ASSERT( grid->_processors[0]==1); // Cannot mpi distribute in these dims
+      GRID_ASSERT( grid->_processors[1]==1);
 
       int Patch = Coor[nd-1];
       int HemiPatch = Patch%HemiPatches;
@@ -971,8 +987,8 @@ public:
       int isPoleY;
       int isPoleX;
       
-      assert(Patch<IcosahedralPatches);
-      assert((north==1)||(south==1));
+      GRID_ASSERT(Patch<IcosahedralPatches);
+      GRID_ASSERT((north==1)||(south==1));
 	/*
 	 * Minimal stencil for edge -> face triangle evaluation
 	 *
@@ -1032,7 +1048,7 @@ public:
       ////////////////////////////////////////////////
       // Store in look up table
       ////////////////////////////////////////////////
-      acceleratorPut(this->_entries[lexXY],SE);
+      this->_entries[lexXY] = SE;
       
       // failed in the if case here
       ////////////////////////////////////////////////
@@ -1057,8 +1073,9 @@ public:
       ////////////////////////////////////////////////
       // Store in look up table
       ////////////////////////////////////////////////
-      acceleratorPut(this->_entries[lexYX],SE);
+      this->_entries[lexYX] = SE;
     };
+    CopyEntriesToDevice();
   }
   //
   // Orthogonal direction support
@@ -1074,7 +1091,7 @@ public:
   //
   void GetOrthogNbr(GridBase *grid,Coordinate &Coor,Coordinate &NbrCoor,int dim,int delta, int & permute)
   {
-    assert(delta==1 || delta==-1);
+    GRID_ASSERT(delta==1 || delta==-1);
     int L = grid->_rdimensions[dim];
 
     NbrCoor = Coor;
@@ -1088,8 +1105,6 @@ public:
     int osites  = grid->oSites();
 
     uint64_t cart_sites = grid->CartesianOsites();
-    uint64_t Npole_sites = grid->NorthPoleOsites();
-    uint64_t Spole_sites = grid->SouthPoleOsites();
     Coordinate pcoor = grid->ThisProcessorCoor();
     Coordinate pgrid = grid->ProcessorGrid();
 
@@ -1098,7 +1113,6 @@ public:
      */
     this->_npoints=4; 
     this->_entries.resize(this->_npoints * cart_sites);
-    this->_entries_p = &_entries[0];
 
     for(uint64_t site=0;site<cart_sites; site ++) {
 
@@ -1117,11 +1131,11 @@ public:
       // Outer index of neighbour Offset calculation
       ////////////////////////////////////////////////
       grid->oCoorFromOindex(Coor,site);
-      assert( grid->LocalDimensions()[1]==grid->LocalDimensions()[0]);
-      assert( grid->_simd_layout[0]==1); // Cannot vectorise in these dims
-      assert( grid->_simd_layout[1]==1);
-      assert( grid->_processors[0]==1); // Cannot mpi distribute in these dims
-      assert( grid->_processors[1]==1);
+      GRID_ASSERT( grid->LocalDimensions()[1]==grid->LocalDimensions()[0]);
+      GRID_ASSERT( grid->_simd_layout[0]==1); // Cannot vectorise in these dims
+      GRID_ASSERT( grid->_simd_layout[1]==1);
+      GRID_ASSERT( grid->_processors[0]==1); // Cannot mpi distribute in these dims
+      GRID_ASSERT( grid->_processors[1]==1);
 
       int Patch = Coor[nd-1];
       int HemiPatch = Patch%HemiPatches;
@@ -1131,8 +1145,8 @@ public:
       int isPoleY;
       int isPoleX;
       
-      assert(Patch<IcosahedralPatches);
-      assert((north==1)||(south==1));
+      GRID_ASSERT(Patch<IcosahedralPatches);
+      GRID_ASSERT((north==1)||(south==1));
 
       Coordinate XpCoor;
       Coordinate YpCoor;
@@ -1162,7 +1176,7 @@ public:
       SE._offset = vertexgrid->oIndex(TpCoor);
       SE._permute=permute;
       //      std::cout << " Plaq stencil "<<Coor<<"  Tp "<<TpCoor<<" perm "<<permute<<std::endl;
-      acceleratorPut(this->_entries[lexT],SE);
+      this->_entries[lexT] = SE;
       SE._permute=0;
       ////////////////////////////////////////////////
       // X+ direction
@@ -1172,7 +1186,7 @@ public:
       }	else {
 	SE._offset     = vertexgrid->oIndex(XpCoor);
       }
-      acceleratorPut(this->_entries[lexX],SE);
+      this->_entries[lexX] = SE;
       ////////////////////////////////////////////////
       // Y+ direction
       ////////////////////////////////////////////////
@@ -1181,14 +1195,15 @@ public:
       }	else {
 	SE._offset     = vertexgrid->oIndex(YpCoor);
       }
-      acceleratorPut(this->_entries[lexY],SE);
+      this->_entries[lexY] = SE;
       ////////////////////////////////////////////////
       // D+ direction
       ////////////////////////////////////////////////
       SE._offset     = vertexgrid->oIndex(DpCoor);
       //      std::cout << "Coor "<<Coor<<" DpCoor "<<DpCoor<<" site "<<SE._offset<<std::endl;
-      acceleratorPut(this->_entries[lexD],SE);
+      this->_entries[lexD] = SE;
     };
+    CopyEntriesToDevice();
   }
 
   /*
@@ -1212,17 +1227,18 @@ public:
     int osites  = grid->oSites();
 
     uint64_t cart_sites = grid->CartesianOsites();
-    uint64_t Npole_sites = grid->NorthPoleOsites();
-    uint64_t Spole_sites = grid->SouthPoleOsites();
+    // Pole storage exists only on the vertex grid
+    uint64_t Npole_sites = vertexgrid->NorthPoleOsites();
+    uint64_t Spole_sites = vertexgrid->SouthPoleOsites();
     Coordinate pcoor = grid->ThisProcessorCoor();
     Coordinate pgrid = grid->ProcessorGrid();
 
     /*
      * resize the stencil entries array and set npoints
+     * The pole sites carry entries for the temporal link staples
      */
-    this->_npoints=14; 
-    this->_entries.resize(this->_npoints * cart_sites);
-    this->_entries_p = &_entries[0];
+    this->_npoints=14;
+    this->_entries.resize(this->_npoints * (cart_sites+Npole_sites+Spole_sites));
     int np= this->_npoints;
 
     for(uint64_t site=0;site<cart_sites; site ++) {
@@ -1253,11 +1269,11 @@ public:
       // Outer index of neighbour Offset calculation
       ////////////////////////////////////////////////
       grid->oCoorFromOindex(Coor,site);
-      assert( grid->LocalDimensions()[1]==grid->LocalDimensions()[0]);
-      assert( grid->_simd_layout[0]==1); // Cannot vectorise in these dims
-      assert( grid->_simd_layout[1]==1);
-      assert( grid->_processors[0]==1); // Cannot mpi distribute in these dims
-      assert( grid->_processors[1]==1);
+      GRID_ASSERT( grid->LocalDimensions()[1]==grid->LocalDimensions()[0]);
+      GRID_ASSERT( grid->_simd_layout[0]==1); // Cannot vectorise in these dims
+      GRID_ASSERT( grid->_simd_layout[1]==1);
+      GRID_ASSERT( grid->_processors[0]==1); // Cannot mpi distribute in these dims
+      GRID_ASSERT( grid->_processors[1]==1);
 
       int Patch = Coor[nd-1];
       int HemiPatch  = Coor[nd-1]%HemiPatches;
@@ -1267,8 +1283,8 @@ public:
       int isPoleY;
       int isPoleX;
       
-      assert(Patch<IcosahedralPatches);
-      assert((north==1)||(south==1));
+      GRID_ASSERT(Patch<IcosahedralPatches);
+      GRID_ASSERT((north==1)||(south==1));
 
       Coordinate XpCoor;
       Coordinate YpCoor;
@@ -1324,7 +1340,7 @@ public:
       GetOrthogNbr(grid,Coor,TpCoor,tdim,delta,permute);
       SE._offset = vertexgrid->oIndex(TpCoor);
       SE._permute= permute;
-      acceleratorPut(this->_entries[lexTp],SE);
+      this->_entries[lexTp] = SE;
       SE._permute=0;
       ////////////////////////////////////////////////
       // X+ direction
@@ -1334,7 +1350,7 @@ public:
       }	else {
 	SE._offset     = vertexgrid->oIndex(XpCoor);
       }
-      acceleratorPut(this->_entries[lexXp],SE);
+      this->_entries[lexXp] = SE;
       ////////////////////////////////////////////////
       // Y+ direction
       ////////////////////////////////////////////////
@@ -1343,19 +1359,19 @@ public:
       }	else {
 	SE._offset     = vertexgrid->oIndex(YpCoor);
       }
-      acceleratorPut(this->_entries[lexYp],SE);
+      this->_entries[lexYp] = SE;
       ////////////////////////////////////////////////
       // D+ direction
       ////////////////////////////////////////////////
       SE._offset     = vertexgrid->oIndex(DpCoor);
-      acceleratorPut(this->_entries[lexDp],SE);
+      this->_entries[lexDp] = SE;
       //////////////////////////////////////////////////
       // Backward one site in time direction
       //////////////////////////////////////////////////
       GetOrthogNbr(grid,Coor,TmCoor,tdim,-delta,permute);
       SE._permute = permute;
       SE._offset = vertexgrid->oIndex(TmCoor);
-      acceleratorPut(this->_entries[lexTm],SE);
+      this->_entries[lexTm] = SE;
       ////////////////////////////////////////////////
       // T-X+ hop
       // T-Y+ hop
@@ -1369,17 +1385,17 @@ public:
       }	else {
 	SE._offset     = vertexgrid->oIndex(TmXpCoor);
       }
-      acceleratorPut(this->_entries[lexTmXp],SE);
+      this->_entries[lexTmXp] = SE;
 
       if ( isPoleY ) {
 	SE._offset     = vertexgrid->PoleSiteForOcoor(TmCoor);
       }	else {
 	SE._offset     = vertexgrid->oIndex(TmYpCoor);
       }
-      acceleratorPut(this->_entries[lexTmYp],SE);
+      this->_entries[lexTmYp] = SE;
 
       SE._offset     = vertexgrid->oIndex(TmDpCoor);
-      acceleratorPut(this->_entries[lexTmDp],SE);
+      this->_entries[lexTmDp] = SE;
       
       ////////////////////////////////////////////////
       // Links for the negative XYD staple on the forward T link
@@ -1390,11 +1406,11 @@ public:
       if ( XmHemiPatch != HemiPatch && north ) {
 	SE._polarisation = IcosahedronPatchDiagonal; 
       }
-      acceleratorPut(this->_entries[lexXm],SE);
+      this->_entries[lexXm] = SE;
       GetOrthogNbr(grid,XmCoor,XmTpCoor,tdim,delta,permute);
       SE._permute = permute;
       SE._offset     = vertexgrid->oIndex(XmTpCoor);
-      acceleratorPut(this->_entries[lexXmTp],SE);
+      this->_entries[lexXmTp] = SE;
 
       SE._permute = 0;
       SE._offset     = vertexgrid->oIndex(YmCoor);
@@ -1402,11 +1418,11 @@ public:
       if ( YmHemiPatch != HemiPatch && south ) {
 	SE._polarisation = IcosahedronPatchDiagonal; 
       }
-      acceleratorPut(this->_entries[lexYm],SE);
+      this->_entries[lexYm] = SE;
       GetOrthogNbr(grid,YmCoor,YmTpCoor,tdim,delta,permute);
       SE._permute = permute;
       SE._offset     = vertexgrid->oIndex(YmTpCoor);
-      acceleratorPut(this->_entries[lexYmTp],SE);
+      this->_entries[lexYmTp] = SE;
 
       if ( ! missingLink ) {
 
@@ -1420,20 +1436,20 @@ public:
 	
 	SE._permute = 0;
 	SE._offset     = vertexgrid->oIndex(DmCoor);
-	acceleratorPut(this->_entries[lexDm],SE);
+	this->_entries[lexDm] = SE;
 	
 	GetOrthogNbr(grid,DmCoor,DmTpCoor,tdim,delta,permute);
 	SE._permute = permute;
 	SE._offset     = vertexgrid->oIndex(DmTpCoor);
-	acceleratorPut(this->_entries[lexDmTp],SE);
+	this->_entries[lexDmTp] = SE;
 
       } else {
 	
 	SE._permute = 0;
 	SE._offset  = 0;
 	SE._missing_link = 1;
-	acceleratorPut(this->_entries[lexDm],SE);
-	acceleratorPut(this->_entries[lexDmTp],SE);
+	this->_entries[lexDm] = SE;
+	this->_entries[lexDmTp] = SE;
 
       }
     };
@@ -1458,11 +1474,11 @@ public:
 
 	  SE._offset       = site;
 	  SE._is_local     = true;
-	  SE._polarisation = IcosahedronPatchX;  // ignored
-	  SE._adjoint      = false;              // ignored
+	  SE._polarisation = IcosahedronPatchX;  // the link from this site into the pole; used by the pole staple and double store
+	  SE._adjoint      = false;
 	  SE._missing_link = false;
 	  SE._permute=0;
-	  acceleratorPut(this->_entries[lex],SE);
+	  this->_entries[lex] = SE;
 	    
 	  lex       = pole_site*np+(Coor[ndm1]%HemiPatches)*2+1;
 
@@ -1472,7 +1488,7 @@ public:
 	  tCoor[tdim] = periAdd(tCoor[tdim],1,Rt,permute);
 	  SE._offset  = vertexgrid->oIndex(tCoor);
 	  SE._permute= permute;
-	  acceleratorPut(this->_entries[lex],SE);
+	  this->_entries[lex] = SE;
 	    
 	}
       }
@@ -1493,11 +1509,11 @@ public:
 
 	  SE._offset       = site;
 	  SE._is_local     = true;
-	  SE._polarisation = IcosahedronPatchY;  // ignored
-	  SE._adjoint      = false;              // ignored
+	  SE._polarisation = IcosahedronPatchY;  // the link from this site into the pole; used by the pole staple and double store
+	  SE._adjoint      = false;
 	  SE._missing_link = false;
 	  SE._permute=0;
-	  acceleratorPut(this->_entries[lex],SE);
+	  this->_entries[lex] = SE;
 	    
 	  lex       = pole_site*np+(Coor[ndm1]%HemiPatches)*2+1;
 
@@ -1507,11 +1523,12 @@ public:
 	  tCoor[tdim] = periAdd(tCoor[tdim],1,Rt,permute);
 	  SE._offset  = vertexgrid->oIndex(tCoor);
 	  SE._permute= permute;
-	  acceleratorPut(this->_entries[lex],SE);
+	  this->_entries[lex] = SE;
 	    
 	}
       }
     }
+    CopyEntriesToDevice();
   }
 };
 NAMESPACE_END(Grid);
