@@ -1034,6 +1034,11 @@ public:
     tphase=-usecond();
     CoarsenPhases(grid,CoarseGrid,&BlockGrid,pha,phaF);
     tphase+=usecond();
+    // On a red-black fine grid (a Schur operator on one parity) the phases
+    // must carry the basis vectors' checkerboard: they are built from fields
+    // that default to Even, and phaF[p]*Subspace[i] asserts on a mismatch.
+    // The phase is constant on a block, so only the label changes.
+    for(int p=0;p<npoint;p++) phaF[p].Checkerboard() = Subspace[0].Checkerboard();
 
     std::vector<CoarseMatrix> _A;
     _A.resize(npoint,CoarseGrid);
