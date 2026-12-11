@@ -805,6 +805,27 @@ public:
   }
 
   ///////////////////////////////////////////////////////////////////////////
+  // The npoint coarse-matrix accumulators, zeroed.  Built in place and zeroed
+  // with a memset: vector::resize(n,grid) copy-constructs every entry from a
+  // temporary and `= Zero()` assigns, and both are generic Lattice kernels
+  // that hold whole nbasis x nbasis site matrices per thread when the coarse
+  // space is unvectorised -- a 36 KB stack frame at nbasis 48 in single
+  // precision, which CUDA then reserves for every thread of the GPU for the
+  // rest of the run.  Zero is all-bits-zero for complex scalars.
+  ///////////////////////////////////////////////////////////////////////////
+  void ZeroedCoarseMatrices(std::vector<CoarseMatrix> &A,int n,GridBase *CoarseGrid)
+  {
+    typedef typename CoarseMatrix::vector_object Mvobj;
+    A.clear();
+    A.reserve(n);   // no reallocation, so no copies
+    for(int k=0;k<n;k++){
+      A.emplace_back(CoarseGrid);
+      autoView(A_v,A[k],AcceleratorWriteDiscard);
+      acceleratorMemSet((void *)&A_v[0],0,(size_t)CoarseGrid->oSites()*sizeof(Mvobj));
+    }
+  }
+
+  ///////////////////////////////////////////////////////////////////////////
   // Remove the bulk phase from the batch of coarse projections and
   // accumulate the Fourier inverse into A. Both variants reach here with
   // TmpProj in the same batch coarse order, so this is shared verbatim.
@@ -919,8 +940,7 @@ public:
     tphase+=usecond();
 
     std::vector<CoarseMatrix> _A;
-    _A.resize(npoint,CoarseGrid);
-    for(int k=0;k<npoint;k++) _A[k] = Zero();
+    ZeroedCoarseMatrices(_A,npoint,CoarseGrid);   // no whole-matrix kernels (stack)
 
     Coordinate cmlatt,cmsimd,cmmpi;
     CoarsenBatchGridLayout(CoarseGrid,batch,cmlatt,cmsimd,cmmpi);
@@ -1041,8 +1061,7 @@ public:
     for(int p=0;p<npoint;p++) phaF[p].Checkerboard() = Subspace[0].Checkerboard();
 
     std::vector<CoarseMatrix> _A;
-    _A.resize(npoint,CoarseGrid);
-    for(int k=0;k<npoint;k++) _A[k] = Zero();
+    ZeroedCoarseMatrices(_A,npoint,CoarseGrid);   // no whole-matrix kernels (stack)
 
     Coordinate cmlatt,cmsimd,cmmpi;
     CoarsenBatchGridLayout(CoarseGrid,batch,cmlatt,cmsimd,cmmpi);
