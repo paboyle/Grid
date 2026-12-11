@@ -997,6 +997,7 @@ template<class vobj>
 void axpyMultiFrom(Lattice<vobj> &z,const Lattice<vobj> &y,
                    const std::vector<ComplexD> &b,const std::vector<const Lattice<vobj>*> &x)
 {
+  z.Checkerboard() = y.Checkerboard();   // z is written, not read: it takes y's checkerboard
   axpyMultiNormImpl(z,b,x,0,&y);
 }
 template<class vobj>
