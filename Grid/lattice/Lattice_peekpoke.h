@@ -40,6 +40,7 @@ NAMESPACE_BEGIN(Grid);
 // FIXME accelerator_loop and accelerator_inline these
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 // Peek internal indices of a Lattice object
+// One thread per SIMD lane, reading and writing through coalescedRead/coalescedWrite.
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 template<int Index,class vobj> 
 auto PeekIndex(const Lattice<vobj> &lhs,int i) -> Lattice<decltype(peekIndex<Index>(vobj(),i))>
@@ -48,8 +49,8 @@ auto PeekIndex(const Lattice<vobj> &lhs,int i) -> Lattice<decltype(peekIndex<Ind
   ret.Checkerboard()=lhs.Checkerboard();
   autoView( ret_v, ret, AcceleratorWrite);
   autoView( lhs_v, lhs, AcceleratorRead);
-  accelerator_for( ss, lhs_v.size(), 1, {
-    ret_v[ss] = peekIndex<Index>(lhs_v[ss],i);
+  accelerator_for( ss, lhs_v.size(), vobj::Nsimd(), {
+    coalescedWrite(ret_v[ss], peekIndex<Index>(coalescedRead(lhs_v[ss]),i));
   });
   return ret;
 };
@@ -60,8 +61,8 @@ auto PeekIndex(const Lattice<vobj> &lhs,int i,int j) -> Lattice<decltype(peekInd
   ret.Checkerboard()=lhs.Checkerboard();
   autoView( ret_v, ret, AcceleratorWrite);
   autoView( lhs_v, lhs, AcceleratorRead);
-  accelerator_for( ss, lhs_v.size(), 1, {
-    ret_v[ss] = peekIndex<Index>(lhs_v[ss],i,j);
+  accelerator_for( ss, lhs_v.size(), vobj::Nsimd(), {
+    coalescedWrite(ret_v[ss], peekIndex<Index>(coalescedRead(lhs_v[ss]),i,j));
   });
   return ret;
 };
