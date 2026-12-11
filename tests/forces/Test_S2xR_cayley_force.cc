@@ -37,6 +37,7 @@ using namespace Grid;
 // for compact U(1), non-compact U(1) and SU(3) gauge fields
 //
 //   ratio       : S = phi^dag V ( Mdag M )^-1 Vdag phi , V the Pauli-Villars operator; the physical action
+//   rational    : S = phi^dag ( Vdag V )^{1/4} ( Mdag M )^{-1/2} ( Vdag V )^{1/4} phi ; one flavour
 //   no PV       : S = phi^dag ( Mdag M )^-1 phi ; not a physical weight for domain wall fermions,
 //                 here as a test of the link derivative of M on its own
 //
@@ -203,8 +204,22 @@ void RunChecks(std::string name,RealD width,IcosahedralCouplingFile &File,GridBa
   TwoFlavourRatioS2xRPseudoFermionAction<CayleyOperator> Ratio(&Dpv,&Ddwf,1.0e-13,1.0e-13,20000);
   std::cout << Ratio.LogParameters();
 
+  // Mdag M and Vdag V lie in about [6,430] here (Test_S2xR_cayley_rational); the bounds are checked every 40th action
+  OneFlavourRationalParams Params;
+  Params.lo              = 0.5;
+  Params.hi              = 1000.0;
+  Params.MaxIter         = 20000;
+  Params.tolerance       = 1.0e-13;
+  Params.mdtolerance     = 1.0e-13;
+  Params.degree          = 16;
+  Params.precision       = 64;
+  Params.BoundsCheckFreq = 40;
+  OneFlavourRationalRatioS2xRPseudoFermionAction<CayleyOperator> Rational(&Dpv,&Ddwf,Params);
+  std::cout << Rational.LogParameters();
+
   ForceChecks<Gimpl,TwoFlavourRatioS2xRPseudoFermionAction<CayleyOperator> >("ratio      ",Ratio,U,VertexGrid,sRNG,pRNG);
   ForceChecks<Gimpl,TwoFlavourS2xRPseudoFermionAction<CayleyOperator> >     ("no PV      ",NoPV ,U,VertexGrid,sRNG,pRNG);
+  ForceChecks<Gimpl,OneFlavourRationalRatioS2xRPseudoFermionAction<CayleyOperator> >("rational   ",Rational,U,VertexGrid,sRNG,pRNG);
 
   // The ratio of an operator with itself is the Gaussian weight: S = eta^dag eta, no force
   {

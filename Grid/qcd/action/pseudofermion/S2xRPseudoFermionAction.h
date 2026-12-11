@@ -279,4 +279,172 @@ public:
   }
 };
 
+////////////////////////////////////////////////////////////////////////////////////////
+// One flavour rational ratio pseudofermion action (RHMC)
+//
+//   S = phi^dag ( Vdag V )^{1/4} ( Mdag M )^{-1/2} ( Vdag V )^{1/4} phi
+//
+// det( Mdag M )^{1/2} / det( Vdag V )^{1/2}: one flavour of the operator M over the numerator V; for
+// domain wall fermions V is the Pauli-Villars operator. The same construction as Grid's
+// OneFlavourRatioRationalPseudoFermionAction, without red-black preconditioning.
+//
+// The powers are rational approximations on [ lo , hi ], which must contain the spectra of both
+// Mdag M and Vdag V, in partial fraction form applied with the multishift conjugate gradient:
+//
+//   x^{+1/4} ~ a_0 + sum_k a_k / ( x + b_k )      x^{-1/2} ~ c_0 + sum_k c_k / ( x + d_k )
+//
+// Every BoundsCheckFreq-th evaluation of S checks the upper bound and the inverse square root
+// on Mdag M; zero disables the check.
+////////////////////////////////////////////////////////////////////////////////////////
+template<class Operator>
+class OneFlavourRationalRatioS2xRPseudoFermionAction : public Action<typename Operator::GaugeField> {
+public:
+  typedef typename Operator::GaugeField   GaugeField;
+  typedef typename Operator::FermionField FermionField;
+  typedef OneFlavourRationalParams Params;
+
+  Operator *NumOp; // V
+  Operator *DenOp; // M
+  Params param;
+  FermionField Phi;
+  int ActionCalls;
+
+  MultiShiftFunction PowerQuarter;
+  MultiShiftFunction PowerNegQuarter;
+  MultiShiftFunction PowerNegHalf;
+  MultiShiftFunction MDPowerQuarter;
+  MultiShiftFunction MDPowerNegHalf;
+
+  OneFlavourRationalRatioS2xRPseudoFermionAction(Operator *NumOp_,
+						 Operator *DenOp_,
+						 const Params &param_)
+    : NumOp(NumOp_),
+      DenOp(DenOp_),
+      param(param_),
+      Phi(DenOp_->FermionGrid()),
+      ActionCalls(0)
+  {
+    GRID_ASSERT(NumOp->FermionGrid()==DenOp->FermionGrid());
+    AlgRemez remez(param.lo,param.hi,param.precision);
+
+    std::cout << GridLogMessage << "Generating degree "<<param.degree<<" for x^(1/2)"<<std::endl;
+    remez.generateApprox(param.degree,1,2);
+    PowerNegHalf.Init(remez,param.tolerance,true);
+    MDPowerNegHalf.Init(remez,param.mdtolerance,true);
+
+    std::cout << GridLogMessage << "Generating degree "<<param.degree<<" for x^(1/4)"<<std::endl;
+    remez.generateApprox(param.degree,1,4);
+    PowerQuarter.Init(remez,param.tolerance,false);
+    MDPowerQuarter.Init(remez,param.mdtolerance,false);
+    PowerNegQuarter.Init(remez,param.tolerance,true);
+  }
+  virtual std::string action_name()
+  {
+    return "OneFlavourRationalRatioS2xRPseudoFermionAction";
+  }
+  virtual std::string LogParameters()
+  {
+    std::stringstream sstream;
+    sstream << GridLogMessage << "["<<action_name()<<"] numerator   " << NumOp->Description() << std::endl;
+    sstream << GridLogMessage << "["<<action_name()<<"] denominator " << DenOp->Description() << std::endl;
+    sstream << GridLogMessage << "["<<action_name()<<"] " << param << std::endl;
+    return sstream.str();
+  }
+  // S = | ( Mdag M )^{-1/4} ( Vdag V )^{1/4} phi |^2, so phi = ( Vdag V )^{-1/4} ( Mdag M )^{1/4} eta
+  virtual void refresh(const GaugeField &U, GridSerialRNG &sRNG, GridParallelRNG &pRNG)
+  {
+    FermionField eta(DenOp->FermionGrid());
+    FermionField tmp(DenOp->FermionGrid());
+    S2xRGaussianPseudoFermion(pRNG,DenOp->VertexGrid,eta);
+
+    DenOp->ImportGauge(U);
+    S2xRMdagMOperator<Operator> MdagM(DenOp);
+    ConjugateGradientMultiShift<FermionField> msCG_M(param.MaxIter,PowerQuarter);
+    msCG_M(MdagM,eta,tmp);
+
+    NumOp->ImportGauge(U);
+    S2xRMdagMOperator<Operator> VdagV(NumOp);
+    ConjugateGradientMultiShift<FermionField> msCG_V(param.MaxIter,PowerNegQuarter);
+    msCG_V(VdagV,tmp,Phi);
+  }
+  virtual RealD S(const GaugeField &U)
+  {
+    FermionField X(DenOp->FermionGrid());
+    FermionField Y(DenOp->FermionGrid());
+
+    // ( Vdag V )^{1/4} phi
+    NumOp->ImportGauge(U);
+    S2xRMdagMOperator<Operator> VdagV(NumOp);
+    ConjugateGradientMultiShift<FermionField> msCG_V(param.MaxIter,PowerQuarter);
+    msCG_V(VdagV,Phi,X);
+
+    // ( Mdag M )^{-1/4} ( Vdag V )^{1/4} phi
+    DenOp->ImportGauge(U);
+    S2xRMdagMOperator<Operator> MdagM(DenOp);
+    ConjugateGradientMultiShift<FermionField> msCG_M(param.MaxIter,PowerNegQuarter);
+    msCG_M(MdagM,X,Y);
+
+    ActionCalls++;
+    if ( (param.BoundsCheckFreq>0) && ((ActionCalls%param.BoundsCheckFreq)==0) ) {
+      FermionField noise(DenOp->FermionGrid());
+      noise = Phi;
+      HighBoundCheck(MdagM,noise,param.hi);
+      InverseSqrtBoundsCheck(param.MaxIter,param.tolerance*100,MdagM,noise,PowerNegHalf);
+    }
+    return norm2(Y);
+  }
+  // With chi = R_V phi, psi = R_M chi, where R_V and R_M are the two rational functions, and
+  //   p_k = ( Vdag V + b_k )^-1 phi ,  x_k = ( Mdag M + d_k )^-1 chi ,  q_k = ( Vdag V + b_k )^-1 psi :
+  //
+  //   delta S = - sum_k c_k 2 Re < M x_k , delta M x_k >
+  //             - sum_k a_k 2 Re [ < V p_k , delta V q_k > + < V q_k , delta V p_k > ]
+  //
+  // and in the convention delta S = - 2 eps Re tr( P dSdU ):
+  //
+  //   dSdU = - sum_k c_k dMdU( x_k , M x_k ) - sum_k a_k [ dVdU( q_k , V p_k ) + dVdU( p_k , V q_k ) ]
+  virtual void deriv(const GaugeField &U, GaugeField &dSdU)
+  {
+    const int n_f  = MDPowerNegHalf.poles.size();
+    const int n_pv = MDPowerQuarter.poles.size();
+    GridBase *grid = DenOp->FermionGrid();
+
+    std::vector<FermionField> p_k(n_pv,grid);
+    std::vector<FermionField> q_k(n_pv,grid);
+    std::vector<FermionField> x_k(n_f ,grid);
+    FermionField chi(grid);
+    FermionField psi(grid);
+    FermionField tmp(grid);
+    FermionField Y(grid);
+    GaugeField   dM(U.Grid());
+
+    NumOp->ImportGauge(U);
+    DenOp->ImportGauge(U);
+    S2xRMdagMOperator<Operator> MdagM(DenOp);
+    S2xRMdagMOperator<Operator> VdagV(NumOp);
+    ConjugateGradientMultiShift<FermionField> msCG_V(param.MaxIter,MDPowerQuarter);
+    ConjugateGradientMultiShift<FermionField> msCG_M(param.MaxIter,MDPowerNegHalf);
+
+    msCG_V(VdagV,Phi,p_k,chi);
+    msCG_M(MdagM,chi,x_k,psi);
+    msCG_V(VdagV,psi,q_k,tmp);
+
+    dSdU = Zero();
+    for(int k=0;k<n_f;k++){
+      RealD ck = MDPowerNegHalf.residues[k];
+      DenOp->M(x_k[k],Y);
+      DenOp->DhopDeriv(x_k[k],Y,dM);
+      dSdU = dSdU - ck*dM;
+    }
+    for(int k=0;k<n_pv;k++){
+      RealD ak = MDPowerQuarter.residues[k];
+      NumOp->M(p_k[k],Y);
+      NumOp->DhopDeriv(q_k[k],Y,dM);
+      dSdU = dSdU - ak*dM;
+      NumOp->M(q_k[k],Y);
+      NumOp->DhopDeriv(p_k[k],Y,dM);
+      dSdU = dSdU - ak*dM;
+    }
+  }
+};
+
 NAMESPACE_END(Grid);
