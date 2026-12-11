@@ -167,9 +167,30 @@ public:
   }
 
   inline void InsertForce4D(GaugeField &mat, FermionField &Btilde, FermionField &A,int mu){
-    GaugeLinkField link(mat.Grid());
-    link = TraceIndex<SpinIndex>(outerProduct(Btilde,A)); 
-    PokeIndex<LorentzIndex>(mat,link,mu);
+    // The 4D form of InsertForce5D below: one kernel in which each SIMD lane sums the colour
+    // outer products over spin and writes the colour matrix straight into mat(mu), with no
+    // spin-colour outer-product field and no separate spin trace. The spin sum starts from zero
+    // and runs over spin 0..Ns-1, as traceIndex does.
+    // Only the site counts are checked, not conformable(): in the even-odd force mat lives on a
+    // checkerboarded grid of its own, with the same layout as the fermions' grid but a different
+    // object (see SchurDifferentiableOperator::MpcDeriv and WilsonFermion::DhopDerivOE).
+    GRID_ASSERT(Btilde.Grid()->oSites() == mat.Grid()->oSites());
+    GRID_ASSERT(A.Grid()->oSites() == mat.Grid()->oSites());
+    const int Nsimd = SiteSpinor::Nsimd();
+    autoView( mat_v , mat, AcceleratorWrite);
+    autoView( Btilde_v , Btilde, AcceleratorRead);
+    autoView( A_v , A, AcceleratorRead);
+    accelerator_for(ss,mat.Grid()->oSites(),Nsimd,{
+      typedef decltype(coalescedRead(mat_v[ss](mu)() )) ColorMatrixType;
+      ColorMatrixType sum;
+      zeroit(sum);
+      for(int spn=0;spn<Ns;spn++){ //sum over spin
+        auto bb = coalescedRead(Btilde_v[ss]()(spn) ); //colour vector
+        auto aa = coalescedRead(A_v[ss]()(spn) );
+        sum = sum + outerProduct(bb,aa);
+      }
+      coalescedWrite(mat_v[ss](mu)(), sum);
+    });
   }   
       
     inline void outerProductImpl(PropagatorField &mat, const FermionField &B, const FermionField &A){
