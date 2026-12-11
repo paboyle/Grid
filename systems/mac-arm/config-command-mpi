@@ -3,7 +3,7 @@
 CXX=mpicxx ../../configure \
 	   --enable-simd=GEN \
 	   --enable-comms=mpi-auto \
-	   --enable-Sp=no \
+	   --enable-debug \
 	   --disable-fermion-reps \
 	   --disable-gparity \
 	   --with-fftw=$FFTW \
@@ -12,6 +12,5 @@ CXX=mpicxx ../../configure \
 	   --with-lime=$CLIME \
 	   --with-openssl=$OPENSSL \
 	   --with-gmp=$GMP \
-	   --with-mpfr=$MPFR \
-	   --disable-debug 
+	   --with-mpfr=$MPFR 
 
