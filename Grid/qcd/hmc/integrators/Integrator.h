@@ -137,11 +137,13 @@ public:
 
       double start_force = usecond();
 
-      MemoryManager::Print();
+      // The memory report queries the device (cudaMemGetInfo) and prints a multi-line summary:
+      // only when the Memory log is on.
+      if (GridLogMemory.isActive()) MemoryManager::Print();
       as[level].actions.at(a)->deriv_timer_start();
       as[level].actions.at(a)->deriv(Smearer, force);  // deriv should NOT include Ta
       as[level].actions.at(a)->deriv_timer_stop();
-      MemoryManager::Print();
+      if (GridLogMemory.isActive()) MemoryManager::Print();
 
       auto name = as[level].actions.at(a)->action_name();
 
