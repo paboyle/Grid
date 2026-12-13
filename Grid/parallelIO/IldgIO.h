@@ -621,8 +621,10 @@ class IldgWriter : public ScidacWriter {
     uint64_t PayloadSize = LFN.size();
     int err;
     createLimeRecordHeader(ILDG_DATA_LFN, 0 , 0, PayloadSize);
-    err=limeWriteRecordData(const_cast<char*>(LFN.c_str()), &PayloadSize,LimeW); GRID_ASSERT(err>=0);
-    err=limeWriterCloseRecord(LimeW); GRID_ASSERT(err>=0);
+    if ( boss_node ) {
+      err=limeWriteRecordData(const_cast<char*>(LFN.c_str()), &PayloadSize,LimeW); GRID_ASSERT(err>=0);
+      err=limeWriterCloseRecord(LimeW); GRID_ASSERT(err>=0);
+    }
   }
 
   ////////////////////////////////////////////////////////////////
@@ -865,8 +867,12 @@ class IldgReader : public GridLimeReader {
     //////////////////////////////////////////////////////
     // Minimally must find binary segment and checksum
     // Since this is an ILDG reader require ILDG format
+    // A file without the ILDG LFN record is read: the logical file name is
+    // not needed to read the configuration, and some writers omit it.
     //////////////////////////////////////////////////////
-    GRID_ASSERT(found_ildgLFN);
+    if ( !found_ildgLFN ) {
+      std::cout << GridLogMessage << "IldgReader: no ILDG LFN record in this file" << std::endl;
+    }
     GRID_ASSERT(found_ildgBinary);
     GRID_ASSERT(found_ildgFormat);
     GRID_ASSERT(found_scidacChecksum);

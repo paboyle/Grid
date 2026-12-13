@@ -249,7 +249,7 @@ void CompactWilsonCloverFermion5D<Impl, CloverHelpers>::MDeriv(GaugeField& force
         continue;
 
       RealD factor;
-      if (nu == 4 || mu == 4)
+      if (nu == Tdir || mu == Tdir)
       {
         factor = 2.0 * csw_t;
       }
