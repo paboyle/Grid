@@ -145,6 +145,10 @@ public:
         std::cout << "GridBLAS: cuBLAS pointer mode "
                   << ((pm==CUBLAS_POINTER_MODE_DEVICE)?"DEVICE":"HOST") <<std::endl;
       }
+      // The BLAS calls run on Grid's compute stream, in order with the
+      // accelerator_for kernels around them.  A caller whose next step is a
+      // kernel on that stream then needs no device-wide wait (streamOrdered).
+      GRID_ASSERT( cublasSetStream(gridblasHandle, computeStream) == CUBLAS_STATUS_SUCCESS );
 #endif
 #ifdef GRID_HIP
       std::cout << "hipblasCreate"<<std::endl;
@@ -160,6 +164,8 @@ public:
         std::cout << "GridBLAS: hipBLAS pointer mode "
                   << ((pm==HIPBLAS_POINTER_MODE_DEVICE)?"DEVICE":"HOST") <<std::endl;
       }
+      // On Grid's compute stream, as the CUDA handle above.
+      GRID_ASSERT( hipblasSetStream(gridblasHandle, computeStream) == HIPBLAS_STATUS_SUCCESS );
 #endif
 #ifdef GRID_SYCL
       gridblasHandle = theGridAccelerator;
@@ -224,6 +230,19 @@ public:
 #endif
   }
   
+  // In place of synchronise() where the next step is device work on Grid's
+  // compute stream: a kernel that reads a BLAS result, or a BLAS call that
+  // reads what a non-blocking kernel (accelerator_forNB) wrote.  On CUDA and
+  // HIP the handle runs on computeStream (Init), so stream order already
+  // holds and there is nothing to wait for; elsewhere this is synchronise().
+  // A host read of a result still needs synchronise().
+  void streamOrdered(void)
+  {
+#if !defined(GRID_CUDA) && !defined(GRID_HIP)
+    synchronise();
+#endif
+  }
+
   void gemmBatched(int m,int n, int k,
 		   ComplexD alpha,
 		   deviceVector<ComplexD*> &Amk,  // pointer list to matrices

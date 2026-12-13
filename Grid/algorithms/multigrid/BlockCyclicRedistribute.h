@@ -206,7 +206,11 @@ public:
     int64_t ld1  = myrows ? myrows : 1;
 
     std::vector<int64_t> rows, cols, roff, coff;
-    deviceVector<DenseInverseScalar> sbuf(1), rbuf(1);
+    // The process's persistent transfer buffers (BlockCyclicSumma.h), grown below as needed:
+    // made here per call, each would be new memory to MPI at every inverse, kept by the peers'
+    // IPC handles after the free.
+    deviceVector<DenseInverseScalar> &sbuf = BlockCyclicCommsBuffers::Reserve(0, 1);
+    deviceVector<DenseInverseScalar> &rbuf = BlockCyclicCommsBuffers::Reserve(1, 1);
 
     ///////////////////////////////////////////////////////////////////////
     // Self edge: purely local, via a bounce buffer (shares all the code).

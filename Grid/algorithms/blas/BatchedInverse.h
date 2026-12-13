@@ -33,7 +33,12 @@ Author: Peter Boyle <pboyle@bnl.gov>
 #include <rocsolver/rocsolver.h>
 #endif
 // GRID_CUDA: batched LU inversion lives in cuBLAS (getrfBatched/getriBatched);
-//            cublas_v2.h already included via BatchedBlas.h.
+//            cublas_v2.h already included via BatchedBlas.h.  The single large
+//            matrix (inverseLU) uses cuSOLVER's blocked LU: link -lcusolver
+//            (configure.ac adds it to LIBS for --enable-accelerator=cuda).
+#ifdef GRID_CUDA
+#include <cusolverDn.h>
+#endif
 // GRID_SYCL: oneapi/mkl.hpp already included via BatchedBlas.h (lapack::getrf/getri).
 
 NAMESPACE_BEGIN(Grid);
@@ -104,6 +109,12 @@ public:
   //   HIP : rocsolver_zgetrf_64 (blocked, GEMM-based) then ONE zgetrs_64 with
   //         the N x N identity as RHS (trsm-based) into a scratch N x N, copied
   //         back.  Extra device memory: N*N*16 B (1.2 GB at N=8640).
+  //   CUDA: the same pair through cuSOLVER's 64-bit API, cusolverDnXgetrf +
+  //         cusolverDnXgetrs (inverseLUCuda).  cuBLAS getriBatched at batch 1
+  //         is the same overhead-bound small-matrix routine as rocSOLVER's.
+  //         BlockCyclicSchurInverse uses it for the diagonal sub-matrices of
+  //         several blocks (thousands of rows) that it gathers onto one rank,
+  //         while every other rank waits.
   //   other backends: falls through to inverseBatched(batch 1).
   // Why: rocSOLVER getri_batched is a small-matrix routine -- measured 0.35 s
   // at N=1920, 0.53 s at 4320, 1.84 s at 8640 (n^1.2-1.8, i.e. overhead
@@ -116,7 +127,59 @@ public:
   // NB: written to rocSOLVER's documented *_64 signatures; not compiled on
   // HIP in the air-gapped loop -- verify on first hipcc build.
   ///////////////////////////////////////////////////////////////////////////
-  double lastGetrfUs = 0.0, lastGetrsUs = 0.0;   // split timing of the last inverseLU (HIP path)
+  double lastGetrfUs = 0.0, lastGetrsUs = 0.0;   // split timing of the last inverseLU (HIP, CUDA paths)
+#ifdef GRID_CUDA
+  // cuSOLVER dense handle, made once and bound to Grid's compute stream, so
+  // the factorisation, the identity fill (accelerator_for) and the solve are
+  // ordered on one stream.
+  static cusolverDnHandle_t & SolverHandle(void) {
+    static cusolverDnHandle_t h;
+    static int init = 0;
+    if ( !init ) {
+      GRID_ASSERT( cusolverDnCreate(&h) == CUSOLVER_STATUS_SUCCESS );
+      GRID_ASSERT( cusolverDnSetStream(h, computeStream) == CUSOLVER_STATUS_SUCCESS );
+      init = 1;
+    }
+    return h;
+  }
+  // The HIP path's getrf_64 + identity getrs_64, through cuSOLVER's 64-bit
+  // API.  T = ComplexD (dtype CUDA_C_64F) or ComplexF (CUDA_C_32F).
+  template<class T>
+  void inverseLUCuda(int64_t N, T *A, cudaDataType dtype)
+  {
+    cusolverDnHandle_t handle = SolverHandle();
+    cusolverDnParams_t params;
+    GRID_ASSERT( cusolverDnCreateParams(&params) == CUSOLVER_STATUS_SUCCESS );
+    size_t dws = 0, hws = 0;
+    GRID_ASSERT( cusolverDnXgetrf_bufferSize(handle, params, N, N, dtype, (const void *)A, N,
+                                             dtype, &dws, &hws) == CUSOLVER_STATUS_SUCCESS );
+    deviceVector<char>    dwork(dws ? dws : 1);
+    std::vector<char>     hwork(hws ? hws : 1);
+    deviceVector<int64_t> ipiv((uint64_t)N);
+    deviceVector<int>     info(1);
+    double t0 = usecond();
+    GRID_ASSERT( cusolverDnXgetrf(handle, params, N, N, dtype, (void *)A, N, &ipiv[0], dtype,
+                                  (void *)&dwork[0], dws, (void *)&hwork[0], hws,
+                                  &info[0]) == CUSOLVER_STATUS_SUCCESS );
+    accelerator_barrier();
+    lastGetrfUs = usecond()-t0;
+    int info_h = -1; acceleratorCopyFromDevice(&info[0], &info_h, sizeof(int));
+    GRID_ASSERT(info_h == 0);   // singular pivot => abort loudly
+    deviceVector<T> X((uint64_t)N*N);
+    { T *x = &X[0]; const int64_t NN = N;
+      accelerator_for(idx, (uint64_t)N*N, 1, { int64_t j = idx/NN, i = idx - j*NN; x[idx] = (i==j) ? T(1.0,0.0) : T(0.0,0.0); });
+      accelerator_barrier(); }
+    GRID_ASSERT( cusolverDnXgetrs(handle, params, CUBLAS_OP_N, N, N, dtype, (const void *)A, N,
+                                  &ipiv[0], dtype, (void *)&X[0], N,
+                                  &info[0]) == CUSOLVER_STATUS_SUCCESS );
+    accelerator_barrier();
+    lastGetrsUs = usecond()-t0-lastGetrfUs;
+    acceleratorCopyFromDevice(&info[0], &info_h, sizeof(int));
+    GRID_ASSERT(info_h == 0);
+    acceleratorCopyDeviceToDevice((void *)&X[0], (void *)A, (uint64_t)N*N*sizeof(T));
+    cusolverDnDestroyParams(params);
+  }
+#endif
   void inverseLU(int64_t N, ComplexD *A)
   {
 #ifdef GRID_HIP
@@ -141,6 +204,8 @@ public:
     accelerator_barrier();
     lastGetrsUs = usecond()-t0-lastGetrfUs;
     acceleratorCopyDeviceToDevice((void *)&X[0], (void *)A, (uint64_t)N*N*sizeof(ComplexD));
+#elif defined(GRID_CUDA)
+    inverseLUCuda(N, A, CUDA_C_64F);
 #else
     deviceVector<ComplexD*> bp(1); std::vector<ComplexD*> ptr(1); ptr[0] = A;
     acceleratorCopyToDevice(&ptr[0], &bp[0], sizeof(ComplexD*));
@@ -172,6 +237,8 @@ public:
     accelerator_barrier();
     lastGetrsUs = usecond()-t0-lastGetrfUs;
     acceleratorCopyDeviceToDevice((void *)&X[0], (void *)A, (uint64_t)N*N*sizeof(ComplexF));
+#elif defined(GRID_CUDA)
+    inverseLUCuda(N, A, CUDA_C_32F);
 #else
     deviceVector<ComplexF*> bp(1); std::vector<ComplexF*> ptr(1); ptr[0] = A;
     acceleratorCopyToDevice(&ptr[0], &bp[0], sizeof(ComplexF*));

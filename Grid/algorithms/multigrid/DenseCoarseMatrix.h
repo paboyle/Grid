@@ -109,6 +109,8 @@ public:
   deviceVector<ComplexF>  dX;       // N x MRHS_MAX
   deviceVector<ComplexF>  dY;       // nrows x MRHS_MAX
   deviceVector<ComplexF>  dG;       // N x MRHS_MAX lex-major staging for the allgather
+  deviceVector<ComplexF>  dGwork;   // N x MRHS_MAX the allgather's ping-pong buffer, kept (one allocation
+                                    // and MPI registration, not one per apply)
   deviceVector<int>       dLex2Rank;// lex index of a process coordinate -> its rank (allgather block order -> row-block order)
   deviceVector<int64_t>   dRm2G;    // rank-major index (rank*nrows + ss*nbasis + b) -> global column (gsite*nbasis + b) of x / the slab
   int                     myLex;
@@ -124,7 +126,7 @@ public:
   // not evictable, so this counts against the hard budget, not the cache.
   uint64_t DeviceBytes(void)
   {
-    return (uint64_t)(dSlab.capacity()+dX.capacity()+dY.capacity()+dG.capacity()+dPartial.capacity())*sizeof(ComplexF)
+    return (uint64_t)(dSlab.capacity()+dX.capacity()+dY.capacity()+dG.capacity()+dGwork.capacity()+dPartial.capacity())*sizeof(ComplexF)
          + (uint64_t)dLex2Rank.capacity()*sizeof(int)
          + (uint64_t)dRm2G.capacity()*sizeof(int64_t);
   }
@@ -215,6 +217,7 @@ public:
 
       {
         dG.resize((uint64_t)N*MRHS_MAX);
+        dGwork.resize((uint64_t)N*MRHS_MAX);
         // allgather delivers blocks in lexicographic-coordinate order; the row
         // blocks of x are in RANK order.  Same table as BuildRankMajorMap.
         int P = grid->ProcessorCount();
@@ -715,7 +718,7 @@ public:
       }
       t2 = usecond();
       { GRID_TRACE("DenseAllgather");
-        CartesianRingAllGather(grid, (ComplexF *)&dG[0], chunk);
+        CartesianRingAllGather(grid, (ComplexF *)&dG[0], chunk, (ComplexF *)&dGwork[0]);
         // scatter lex block L=[r][i] -> dX[r*N + rm2g[rank(L)*nrows + i]]
         ComplexF *g = &dG[0]; ComplexF *x = &dX[0]; int *l2r = &dLex2Rank[0]; int64_t *rm2g = &dRm2G[0];
         const int64_t nrw = nrows; const int64_t NN = N; const int nrr = nr;
@@ -738,7 +741,7 @@ public:
                        one,  aptrs, (int)N,
                              xptrs, (int)N,
                        zero, cptrs, (int)nrows);
-      BLAS.synchronise();
+      BLAS.streamOrdered();   // the reduction kernel below reads the partials on the GEMM's stream
       ComplexF *pp = &dPartial[0];
       ComplexF *py = &dY[0];
       uint64_t stride = (uint64_t)nrows*MRHS_MAX;
