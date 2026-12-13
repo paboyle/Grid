@@ -87,6 +87,13 @@ public:
   // replayed polynomial): re-made on the next call if ever needed again.
   void ReleaseHistory(void) { q.clear(); p.clear(); qq.clear(); hist_grid = nullptr; };
 
+  // On convergence the solver applies the operator once more, to report the true
+  // residual |src - A psi|/|src| beside the computed one; psi is not changed by it.
+  // ComputeTrueResidual(0) reports the computed residual only and saves that operator
+  // application and its norm on every call: for an inner solve or a smoother, whose
+  // caller monitors its own residual. On by default.
+  void ComputeTrueResidual(int t) { TrueResid = t; };
+
 private:
   RealD   Tolerance;
   RealD   SSQ;
@@ -109,6 +116,7 @@ private:
   std::vector<RealD>  qq;
   int FirstCycle = 0;
   int  LogCoeffs = 0;
+  int  TrueResid = 1;     // see ComputeTrueResidual
   int  trivial_prec;      // Preconditioner is the identity: p == r, copies fold away
   GCRCoefficients *Recorder = nullptr;
 
@@ -146,13 +154,19 @@ public:
 
 	SolverTimer.Stop();
 
-	Linop.Op(psi,r);
-	axpy(r,-1.0,src,r);
-	RealD tr = norm2(r);
-	GCRLogLevel<<"PGCR: Converged on iteration " <<steps
-		 << " computed residual "<<sqrt(cp/ssq)
-		 << " true residual "    <<sqrt(tr/ssq)
-		 << " target "           <<Tolerance <<std::endl;
+	if ( TrueResid ) {
+	  Linop.Op(psi,r);
+	  axpy(r,-1.0,src,r);
+	  RealD tr = norm2(r);
+	  GCRLogLevel<<"PGCR: Converged on iteration " <<steps
+		   << " computed residual "<<sqrt(cp/ssq)
+		   << " true residual "    <<sqrt(tr/ssq)
+		   << " target "           <<Tolerance <<std::endl;
+	} else {
+	  GCRLogLevel<<"PGCR: Converged on iteration " <<steps
+		   << " computed residual "<<sqrt(cp/ssq)
+		   << " target "           <<Tolerance <<std::endl;
+	}
 
 	GCRLogLevel<<"PGCR Time elapsed: Total  "<< SolverTimer.Elapsed() <<std::endl;
 	return;

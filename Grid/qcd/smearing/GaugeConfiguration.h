@@ -81,10 +81,12 @@ protected:
         StoutSmearing->smear(SmearedSet[smearLvl], previous_u);
         previous_u = SmearedSet[smearLvl];
 
-        // For debug purposes
-        RealD impl_plaq = WilsonLoops<Gimpl>::avgPlaquette(previous_u);
-        std::cout << GridLogDebug
-                  << "[SmearedConfiguration] Plaq: " << impl_plaq << std::endl;
+        // For debug purposes: a full-lattice reduction, only when it is printed
+        if (GridLogDebug.isActive()) {
+          RealD impl_plaq = WilsonLoops<Gimpl>::avgPlaquette(previous_u);
+          std::cout << GridLogDebug
+                    << "[SmearedConfiguration] Plaq: " << impl_plaq << std::endl;
+        }
       }
     }
   }
@@ -333,29 +335,37 @@ public:
   virtual GaugeField &get_U(bool smeared = false)
   {
     // get the config, thin links by default
+    // The plaquettes below are for the Debug log only: each is a full-lattice reduction,
+    // so it is computed only when that log is on. The returned field does not depend on it.
     if (smeared)
     {
       if (smearingLevels)
       {
-        RealD impl_plaq =
-	  WilsonLoops<Gimpl>::avgPlaquette(SmearedSet[smearingLevels - 1]);
-        std::cout << GridLogDebug << "getting Usmr Plaq: " << impl_plaq
-                  << std::endl;
+        if (GridLogDebug.isActive()) {
+          RealD impl_plaq =
+	    WilsonLoops<Gimpl>::avgPlaquette(SmearedSet[smearingLevels - 1]);
+          std::cout << GridLogDebug << "getting Usmr Plaq: " << impl_plaq
+                    << std::endl;
+        }
         return get_SmearedU();
       }
       else
       {
-        RealD impl_plaq = WilsonLoops<Gimpl>::avgPlaquette(*ThinLinks);
-        std::cout << GridLogDebug << "getting Thin Plaq: " << impl_plaq
-                  << std::endl;
+        if (GridLogDebug.isActive()) {
+          RealD impl_plaq = WilsonLoops<Gimpl>::avgPlaquette(*ThinLinks);
+          std::cout << GridLogDebug << "getting Thin Plaq: " << impl_plaq
+                    << std::endl;
+        }
         return *ThinLinks;
       }
     }
     else
     {
-      RealD impl_plaq = WilsonLoops<Gimpl>::avgPlaquette(*ThinLinks);
-      std::cout << GridLogDebug << "getting Thin Plaq: " << impl_plaq
-                << std::endl;
+      if (GridLogDebug.isActive()) {
+        RealD impl_plaq = WilsonLoops<Gimpl>::avgPlaquette(*ThinLinks);
+        std::cout << GridLogDebug << "getting Thin Plaq: " << impl_plaq
+                  << std::endl;
+      }
       return *ThinLinks;
     }
   }

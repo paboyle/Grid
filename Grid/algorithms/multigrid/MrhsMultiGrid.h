@@ -43,6 +43,7 @@ class MrhsPGCRNonHermitian {
 public:
   RealD Tolerance; Integer MaxIterations; int mmax,nstep,steps,level;
   int ZeroGuess = 0; int FirstCycle = 0;
+  int TrueResid = 1;   // see ComputeTrueResidual
   std::string name = "Level 1";
   // Trace range names carry the instance name, so a profile separates the
   // solvers that otherwise nest as one shared range.
@@ -65,6 +66,15 @@ public:
   void SetZeroGuess(int z)
   {
     ZeroGuess=z;
+  }
+
+  // On convergence the operator is applied once more per rhs, only to report the true
+  // residual beside the computed one. ComputeTrueResidual(0) reports the computed residual
+  // only and saves those applications: for an inner solve whose caller monitors its own
+  // residual. On by default.
+  void ComputeTrueResidual(int t)
+  {
+    TrueResid=t;
   }
 
   MrhsPGCRNonHermitian(RealD tol,Integer maxit,LinearOperatorBase<Field> &_Linop,MrhsLinearFunction<Field> &Prec,int _mmax,int _nstep)
@@ -119,10 +129,16 @@ public:
       std::cout<<GridLogMessage<<std::string(level,'\t')<<" "<<name<<" MrhsPGCR("<<mmax<<","<<nstep<<") "<<steps
 	       <<" steps cp = "<<cp<<" target "<<rsq<<std::endl;
       if(cp<rsq){
-        T.Stop(); vOp(psi,r); for(int rr=0;rr<nrhs;rr++) axpy(r[rr],-1.0,src[rr],r[rr]);
-        RealD tr=vnorm2(r);
-        std::cout<<GridLogMessage<<std::string(level,'\t')<<" "<<name<<" MrhsPGCR: Converged on iteration "<<steps
-                 <<" computed residual "<<std::sqrt(cp/ssq)<<" true residual "<<std::sqrt(tr/ssq)<<" target "<<Tolerance<<std::endl;
+        T.Stop();
+        if ( TrueResid ) {
+          vOp(psi,r); for(int rr=0;rr<nrhs;rr++) axpy(r[rr],-1.0,src[rr],r[rr]);
+          RealD tr=vnorm2(r);
+          std::cout<<GridLogMessage<<std::string(level,'\t')<<" "<<name<<" MrhsPGCR: Converged on iteration "<<steps
+                   <<" computed residual "<<std::sqrt(cp/ssq)<<" true residual "<<std::sqrt(tr/ssq)<<" target "<<Tolerance<<std::endl;
+        } else {
+          std::cout<<GridLogMessage<<std::string(level,'\t')<<" "<<name<<" MrhsPGCR: Converged on iteration "<<steps
+                   <<" computed residual "<<std::sqrt(cp/ssq)<<" target "<<Tolerance<<std::endl;
+        }
         std::cout<<GridLogMessage<<std::string(level,'\t')<<" "<<name<<" MrhsPGCR Time elapsed: Total "<<T.Elapsed()<<std::endl;
         return;
       }
