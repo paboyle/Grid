@@ -79,6 +79,10 @@ public:
   int                   _Nrhs;
   GridCartesian *       _CoarseGridMulti;   // D+1 dimensional, SetNRHS
   PaddedCell *          CellMulti;          // D+1 dimensional, SetNRHS
+  // The halo-padded input of M, one field per padding stage, made on the first
+  // M after SetGrid and reused, so that an apply allocates no device memory.
+  // Lives on CellMulti's grids, so it is released before CellMulti (ReleaseGrid).
+  std::vector<CoarseVector> PadStage;
 
   deviceVector<calcVector> BLAS_B;
   deviceVector<calcVector> BLAS_C;
@@ -390,6 +394,7 @@ public:
   ///////////////////////////////////////////////////////////////////////////
   void ReleaseGrid(void)
   {
+    PadStage.clear();   // its fields live on CellMulti's grids
     if ( CellMulti != nullptr ) { delete CellMulti; CellMulti = nullptr; }
 
     _CoarseGridMulti = nullptr;  // borrowed, not owned
@@ -533,12 +538,17 @@ public:
     }
 
     // Neighbour table is more complicated
+    // The stencil table is a deviceVector: on a build without unified memory
+    // the host cannot dereference it, so read a host copy.
+    std::vector<GeneralStencilEntry> entries(Stencil._entries.size());
+    acceleratorCopyFromDevice(&Stencil._entries[0],&entries[0],
+			      entries.size()*sizeof(GeneralStencilEntry));
     int32_t j=0; // Interior point counter (unpadded)
     for(int32_t s=0;s<padded_sites;s++){ // D volume, padded
       int ghost_zone=0;
       for(int32_t point = 0 ; point < geom.npoint; point++){
 	int i=s*geom.npoint+point;
-	if( Stencil._entries[i]._wrap ) { // stencil is indexed by the oSite of the D dim grid
+	if( entries[i]._wrap ) { // stencil is indexed by the oSite of the D dim grid
 	  ghost_zone=1; // If general stencil wrapped in any direction, wrap=1
 	}
       }
@@ -546,7 +556,7 @@ public:
       if( ghost_zone==0) {
 	for(int32_t point = 0 ; point < geom.npoint; point++){
 	  int i=s*geom.npoint+point;
- 	  int32_t nbr = Stencil._entries[i]._offset*CComplex::Nsimd(); // oSite -> lSite, D dim
+	  int32_t nbr = entries[i]._offset*CComplex::Nsimd(); // oSite -> lSite, D dim
 	  nbr = nbr*nrhs;                                              // D -> D+1, rhs innermost
 	  GRID_ASSERT(nbr<BLAS_B.size());
 	  CoarseBLASScalar * ptr = (CoarseBLASScalar *)&BLAS_B[nbr];
@@ -800,6 +810,27 @@ public:
   }
 
   ///////////////////////////////////////////////////////////////////////////
+  // The npoint coarse-matrix accumulators, zeroed.  Built in place and zeroed
+  // with a memset: vector::resize(n,grid) copy-constructs every entry from a
+  // temporary and `= Zero()` assigns, and both are generic Lattice kernels
+  // that hold whole nbasis x nbasis site matrices per thread when the coarse
+  // space is unvectorised -- a 36 KB stack frame at nbasis 48 in single
+  // precision, which CUDA then reserves for every thread of the GPU for the
+  // rest of the run.  Zero is all-bits-zero for complex scalars.
+  ///////////////////////////////////////////////////////////////////////////
+  void ZeroedCoarseMatrices(std::vector<CoarseMatrix> &A,int n,GridBase *CoarseGrid)
+  {
+    typedef typename CoarseMatrix::vector_object Mvobj;
+    A.clear();
+    A.reserve(n);   // no reallocation, so no copies
+    for(int k=0;k<n;k++){
+      A.emplace_back(CoarseGrid);
+      autoView(A_v,A[k],AcceleratorWriteDiscard);
+      acceleratorMemSet((void *)&A_v[0],0,(size_t)CoarseGrid->oSites()*sizeof(Mvobj));
+    }
+  }
+
+  ///////////////////////////////////////////////////////////////////////////
   // Remove the bulk phase from the batch of coarse projections and
   // accumulate the Fourier inverse into A. Both variants reach here with
   // TmpProj in the same batch coarse order, so this is shared verbatim.
@@ -914,8 +945,7 @@ public:
     tphase+=usecond();
 
     std::vector<CoarseMatrix> _A;
-    _A.resize(npoint,CoarseGrid);
-    for(int k=0;k<npoint;k++) _A[k] = Zero();
+    ZeroedCoarseMatrices(_A,npoint,CoarseGrid);   // no whole-matrix kernels (stack)
 
     Coordinate cmlatt,cmsimd,cmmpi;
     CoarsenBatchGridLayout(CoarseGrid,batch,cmlatt,cmsimd,cmmpi);
@@ -1029,10 +1059,14 @@ public:
     tphase=-usecond();
     CoarsenPhases(grid,CoarseGrid,&BlockGrid,pha,phaF);
     tphase+=usecond();
+    // On a red-black fine grid (a Schur operator on one parity) the phases
+    // must carry the basis vectors' checkerboard: they are built from fields
+    // that default to Even, and phaF[p]*Subspace[i] asserts on a mismatch.
+    // The phase is constant on a block, so only the label changes.
+    for(int p=0;p<npoint;p++) phaF[p].Checkerboard() = Subspace[0].Checkerboard();
 
     std::vector<CoarseMatrix> _A;
-    _A.resize(npoint,CoarseGrid);
-    for(int k=0;k<npoint;k++) _A[k] = Zero();
+    ZeroedCoarseMatrices(_A,npoint,CoarseGrid);   // no whole-matrix kernels (stack)
 
     Coordinate cmlatt,cmsimd,cmmpi;
     CoarsenBatchGridLayout(CoarseGrid,batch,cmlatt,cmsimd,cmmpi);
@@ -1117,8 +1151,9 @@ public:
     // caller's field directly.  lambda scope so the roctx range covers
     // exactly the exchange; the PaddedCellFwd/BwdMPI markers inside it then
     // nest properly.
-    CoarseVector pin = [&](){ GRID_TRACE("CoarseExchange");
-                              return CellMulti->ExchangePeriodic(in); }(); //padded input
+    // Padded into the persistent PadStage fields (no allocation per call).
+    const CoarseVector &pin = [&]() -> const CoarseVector & { GRID_TRACE("CoarseExchange");
+                              return CellMulti->ExchangePeriodic(in,PadStage); }(); //padded input
     t_exch+=usecond();
 
     int npoint = geom.npoint;
