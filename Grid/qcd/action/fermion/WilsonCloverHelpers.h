@@ -510,6 +510,94 @@ public:
 #endif
   }
 
+  // Inverse of one Hermitian Nred x Nred block of the clover term at one SIMD lane, by
+  // Gauss-Jordan elimination with partial pivoting in double precision (the entries of a
+  // single-precision field are widened, and the inverse rounded back). The block is rebuilt
+  // from its diagonal and upper triangle, the lower triangle being the conjugate of the upper.
+  // Its inverse is Hermitian too and is stored the same way.
+  template<class sobjDiagonal, class sobjTriangle>
+  static accelerator_inline void InvertBlock(const sobjDiagonal& diagonal,
+                                             const sobjTriangle& triangle,
+                                             sobjDiagonal&       diagonalInv,
+                                             sobjTriangle&       triangleInv,
+                                             int                 block) {
+    typedef typename sobjDiagonal::scalar_type scalar_type;
+    typedef typename scalar_type::value_type   real_type;
+
+    RealD re[Nred][Nred], im[Nred][Nred];
+    int   pivot[Nred];
+
+    for(int i = 0; i < Nred; i++) {
+      for(int j = 0; j < Nred; j++) {
+        if(i == j) {
+          re[i][j] = real(diagonal()(block)(i));
+          im[i][j] = imag(diagonal()(block)(i));
+        } else {
+          re[i][j] = real(triangle()(block)(triangle_index(i, j)));
+          im[i][j] = imag(triangle()(block)(triangle_index(i, j)));
+          if(i > j) im[i][j] = -im[i][j];
+        }
+      }
+    }
+
+    for(int k = 0; k < Nred; k++) {
+      // pivot row: the largest |a_ik|^2 with i >= k
+      int   p    = k;
+      RealD best = re[k][k] * re[k][k] + im[k][k] * im[k][k];
+      for(int i = k + 1; i < Nred; i++) {
+        RealD v = re[i][k] * re[i][k] + im[i][k] * im[i][k];
+        if(v > best) { best = v; p = i; }
+      }
+      pivot[k] = p;
+      if(p != k) {
+        for(int j = 0; j < Nred; j++) {
+          RealD tr = re[k][j], ti = im[k][j];
+          re[k][j] = re[p][j]; im[k][j] = im[p][j];
+          re[p][j] = tr;       im[p][j] = ti;
+        }
+      }
+      // divide row k by the pivot; the pivot's own entry becomes 1/pivot (in-place inverse)
+      RealD den = re[k][k] * re[k][k] + im[k][k] * im[k][k];
+      RealD rr  =  re[k][k] / den;
+      RealD ri  = -im[k][k] / den;
+      re[k][k] = 1.0; im[k][k] = 0.0;
+      for(int j = 0; j < Nred; j++) {
+        RealD xr = re[k][j], xi = im[k][j];
+        re[k][j] = xr * rr - xi * ri;
+        im[k][j] = xr * ri + xi * rr;
+      }
+      // eliminate column k from the other rows
+      for(int i = 0; i < Nred; i++) {
+        if(i == k) continue;
+        RealD fr = re[i][k], fi = im[i][k];
+        re[i][k] = 0.0; im[i][k] = 0.0;
+        for(int j = 0; j < Nred; j++) {
+          re[i][j] -= fr * re[k][j] - fi * im[k][j];
+          im[i][j] -= fr * im[k][j] + fi * re[k][j];
+        }
+      }
+    }
+    // undo the row interchanges as column interchanges, last first
+    for(int k = Nred - 1; k >= 0; k--) {
+      int p = pivot[k];
+      if(p == k) continue;
+      for(int i = 0; i < Nred; i++) {
+        RealD tr = re[i][k], ti = im[i][k];
+        re[i][k] = re[i][p]; im[i][k] = im[i][p];
+        re[i][p] = tr;       im[i][p] = ti;
+      }
+    }
+
+    for(int i = 0; i < Nred; i++) {
+      diagonalInv()(block)(i) = scalar_type((real_type)re[i][i], (real_type)im[i][i]);
+      for(int j = i + 1; j < Nred; j++)
+        triangleInv()(block)(triangle_index(i, j)) = scalar_type((real_type)re[i][j], (real_type)im[i][j]);
+    }
+  }
+
+  // Inverse of the clover term. The 12x12 matrix of a site is block diagonal in the chiral
+  // basis, with two Hermitian 6x6 blocks (spins 0,1 and spins 2,3): each SIMD lane of each site
+  // inverts its two blocks separately.
   static void Invert(const CloverDiagonalField& diagonal,
                      const CloverTriangleField& triangle,
                      CloverDiagonalField&       diagonalInv,
@@ -521,78 +609,31 @@ public:
     diagonalInv.Checkerboard() = diagonal.Checkerboard();
     triangleInv.Checkerboard() = triangle.Checkerboard();
 
-    GridBase* grid = diagonal.Grid();
-
-    long lsites = grid->lSites();
-
     typedef typename SiteCloverDiagonal::scalar_object scalar_object_diagonal;
     typedef typename SiteCloverTriangle::scalar_object scalar_object_triangle;
 
-    autoView(diagonal_v,  diagonal,  CpuRead);
-    autoView(triangle_v,  triangle,  CpuRead);
-    autoView(diagonalInv_v, diagonalInv, CpuWrite);
-    autoView(triangleInv_v, triangleInv, CpuWrite);
+    const int Nsimd = SiteCloverDiagonal::Nsimd();
 
-    thread_for(site, lsites, { // NOTE: Not on GPU because of Eigen & (peek/poke)LocalSite
-      Eigen::MatrixXcd clover_inv_eigen = Eigen::MatrixXcd::Zero(Ns*Nc, Ns*Nc);
-      Eigen::MatrixXcd clover_eigen = Eigen::MatrixXcd::Zero(Ns*Nc, Ns*Nc);
+    autoView(diagonal_v,    diagonal,    AcceleratorRead);
+    autoView(triangle_v,    triangle,    AcceleratorRead);
+    autoView(diagonalInv_v, diagonalInv, AcceleratorWrite);
+    autoView(triangleInv_v, triangleInv, AcceleratorWrite);
 
-      scalar_object_diagonal diagonal_tmp     = Zero();
-      scalar_object_diagonal diagonal_inv_tmp = Zero();
-      scalar_object_triangle triangle_tmp     = Zero();
-      scalar_object_triangle triangle_inv_tmp = Zero();
-
-      Coordinate lcoor;
-      grid->LocalIndexToLocalCoor(site, lcoor);
-
-      peekLocalSite(diagonal_tmp, diagonal_v, lcoor);
-      peekLocalSite(triangle_tmp, triangle_v, lcoor);
-
-      // TODO: can we save time here by inverting the two 6x6 hermitian matrices separately?
-      for (long s_row=0;s_row<Ns;s_row++) {
-        for (long s_col=0;s_col<Ns;s_col++) {
-          if(abs(s_row - s_col) > 1 || s_row + s_col == 3) continue;
-          int block       = s_row / Nhs;
-          int s_row_block = s_row % Nhs;
-          int s_col_block = s_col % Nhs;
-          for (long c_row=0;c_row<Nc;c_row++) {
-            for (long c_col=0;c_col<Nc;c_col++) {
-              int i = s_row_block * Nc + c_row;
-              int j = s_col_block * Nc + c_col;
-              if(i == j)
-                clover_eigen(s_row*Nc+c_row, s_col*Nc+c_col) = static_cast<ComplexD>(TensorRemove(diagonal_tmp()(block)(i)));
-              else
-                clover_eigen(s_row*Nc+c_row, s_col*Nc+c_col) = static_cast<ComplexD>(TensorRemove(triangle_elem(triangle_tmp, block, i, j)));
-            }
-          }
-        }
+    accelerator_for(ss, diagonal.Grid()->oSites(), Nsimd, {
+#ifdef GRID_SIMT
+      { int lane = acceleratorSIMTlane(Nsimd);
+#else
+      for(int lane = 0; lane < Nsimd; lane++) {
+#endif
+        scalar_object_diagonal diagonal_tmp = extractLane(lane, diagonal_v[ss]);
+        scalar_object_triangle triangle_tmp = extractLane(lane, triangle_v[ss]);
+        scalar_object_diagonal diagonal_inv_tmp;
+        scalar_object_triangle triangle_inv_tmp;
+        for(int block = 0; block < Nblock; block++)
+          InvertBlock(diagonal_tmp, triangle_tmp, diagonal_inv_tmp, triangle_inv_tmp, block);
+        insertLane(lane, diagonalInv_v[ss], diagonal_inv_tmp);
+        insertLane(lane, triangleInv_v[ss], triangle_inv_tmp);
       }
-
-      clover_inv_eigen = clover_eigen.inverse();
-
-      for (long s_row=0;s_row<Ns;s_row++) {
-        for (long s_col=0;s_col<Ns;s_col++) {
-          if(abs(s_row - s_col) > 1 || s_row + s_col == 3) continue;
-          int block       = s_row / Nhs;
-          int s_row_block = s_row % Nhs;
-          int s_col_block = s_col % Nhs;
-          for (long c_row=0;c_row<Nc;c_row++) {
-            for (long c_col=0;c_col<Nc;c_col++) {
-              int i = s_row_block * Nc + c_row;
-              int j = s_col_block * Nc + c_col;
-              if(i == j)
-                diagonal_inv_tmp()(block)(i) = clover_inv_eigen(s_row*Nc+c_row, s_col*Nc+c_col);
-              else if(i < j)
-                triangle_inv_tmp()(block)(triangle_index(i, j)) = clover_inv_eigen(s_row*Nc+c_row, s_col*Nc+c_col);
-              else
-                continue;
-            }
-          }
-        }
-      }
-
-      pokeLocalSite(diagonal_inv_tmp, diagonalInv_v, lcoor);
-      pokeLocalSite(triangle_inv_tmp, triangleInv_v, lcoor);
     });
   }
 
