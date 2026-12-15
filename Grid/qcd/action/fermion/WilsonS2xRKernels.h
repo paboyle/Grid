@@ -68,6 +68,111 @@ public:
     return IcosahedralFiveDimLs(grid4,fermion_grid);
   }
 
+  ////////////////////////////////////////////////////////////////////////
+  // One fermion site of the hop, in the manner of WilsonKernels::GenericDhopSite: every field
+  // component is read once, with coalescedRead, into a typed local; the link multiplies in place.
+  //
+  //   sphere leg : chi = psi(neighbour) ; Uchi = U chi ; result += kappa ( 1 - e.gamma ) Omega Uchi
+  //   flat legs  : ( 1 - gamma_Z ) forward and ( 1 + gamma_Z ) backward
+  //   adjoint    : Omega^dag ( 1 - e.gamma ) with the reverse leg's coefficients; flat projectors exchanged
+  //
+  // The overall factor -1/2 and the optional diagonal are applied at the end.
+  ////////////////////////////////////////////////////////////////////////
+  template<class StencilViewType,class GaugeView,class LegView,class DiagView,class FermionView>
+  static accelerator_inline void DhopSite(const StencilViewType &st_v,
+					  const GaugeView &U_v,
+					  const LegView &K_v,const LegView &T_v,const LegView &S_v,
+					  const DiagView &D_v,int diag,
+					  int Ls,int dag,
+					  int64_t sF,
+					  const FermionView &in_v,const FermionView &out_v)
+  {
+    typedef decltype(coalescedRead(in_v[0]())) calcSpinor;
+    calcSpinor chi;
+    calcSpinor Uchi;
+    calcSpinor w;
+    calcSpinor t1;
+    calcSpinor t2;
+    calcSpinor result;
+
+    const int Nsimdm1 = Simd::Nsimd()-1;
+    const int64_t ss  = sF/Ls; // coefficient site
+    const int     s5  = sF%Ls;
+
+    result = Zero();
+
+    for(int leg=0;leg<Nsphereleg;leg++){
+      auto SE = st_v.GetEntry(leg,ss);
+      chi = coalescedRead(in_v[Ls*SE->_offset+s5]());
+      acceleratorSynchronise();
+      auto UU = coalescedRead(U_v[ss](leg));
+      mult(&Uchi,&UU,&chi);
+
+      auto k   = coalescedRead(K_v[ss](leg));
+      auto e   = coalescedRead(T_v[ss](leg));
+      auto s   = coalescedRead(S_v[ss](leg));
+      auto ere = (e+conjugate(e))*0.5;
+      auto eim = timesMinusI(e-conjugate(e))*0.5;
+      auto sre = (s+conjugate(s))*0.5;
+      auto sim = timesMinusI(s-conjugate(s))*0.5;
+
+      if ( dag ) {
+	multGammaX(t1,Uchi);
+	multGammaY(t2,Uchi);
+	w = Uchi - ere*t1 - eim*t2;
+	multGammaY(t1,w);
+	multGammaX(t2,t1);
+	result = result + k*(sre*w + sim*t2);
+      } else {
+	multGammaY(t1,Uchi);
+	multGammaX(t2,t1);
+	w = sre*Uchi - sim*t2;
+	multGammaX(t1,w);
+	multGammaY(t2,w);
+	result = result + k*(w - ere*t1 - eim*t2);
+      }
+    }
+    {
+      auto SE = st_v.GetEntry(LegTp,ss);
+      chi = coalescedReadRotate(in_v[Ls*SE->_offset+s5](),SE->_permute ? 1 : 0);
+      acceleratorSynchronise();
+      auto UU = coalescedRead(U_v[ss](LegTp));
+      mult(&Uchi,&UU,&chi);
+      auto k = coalescedRead(K_v[ss](LegTp));
+      multGammaZ(t1,Uchi);
+      if ( dag ) {
+	result = result + k*(Uchi + t1);
+      } else {
+	result = result + k*(Uchi - t1);
+      }
+    }
+    {
+      auto SE = st_v.GetEntry(LegTm,ss);
+      chi = coalescedReadRotate(in_v[Ls*SE->_offset+s5](),SE->_permute ? Nsimdm1 : 0);
+      acceleratorSynchronise();
+      auto UU = coalescedRead(U_v[ss](LegTm));
+      mult(&Uchi,&UU,&chi);
+      auto k = coalescedRead(K_v[ss](LegTm));
+      multGammaZ(t1,Uchi);
+      if ( dag ) {
+	result = result + k*(Uchi - t1);
+      } else {
+	result = result + k*(Uchi + t1);
+      }
+    }
+    result = result*(-0.5);
+    if ( diag ) {
+      chi = coalescedRead(in_v[sF]());
+      auto d = coalescedRead(D_v[ss]());
+      if ( dag ) {
+	result = result + conjugate(d)*chi;
+      } else {
+	result = result + d*chi;
+      }
+    }
+    coalescedWrite(out_v[sF](),result);
+  }
+
   // out = hop in, plus Diagonal in (conj(Diagonal) in for the adjoint) when diag is set.
   // Kf, Tf, Sf are the leg coefficients: forward for dag = 0, those of the reverse leg for dag = 1.
   static void Dhop(IcosahedralStencil &stencil,
@@ -90,85 +195,8 @@ public:
     autoView(st_v ,stencil,AcceleratorRead);
     autoView(D_v  ,Diagonal,AcceleratorRead);
 
-    const int Nsimdm1 = Simd::Nsimd()-1;
-    const int nsphere = Nsphereleg;
-    const int legTp   = LegTp;
-    const int legTm   = LegTm;
-
     accelerator_for(sF,in.Grid()->oSites(),Simd::Nsimd(),{
-
-      int ss = sF/Ls; // coefficient site
-      int s5 = sF%Ls;
-
-      auto res = in_v(sF)();
-      res = Zero();
-      auto t1 = res;
-      auto t2 = res;
-
-      // Sphere legs
-      for(int leg=0;leg<nsphere;leg++){
-	auto SE  = st_v.GetEntry(leg,ss);
-	auto chi = U_v(ss)(leg)*in_v(Ls*SE->_offset+s5)();
-
-	auto k   = K_v(ss)(leg);
-	auto e   = T_v(ss)(leg);
-	auto s   = S_v(ss)(leg);
-	auto ere = (e+conjugate(e))*0.5;
-	auto eim = timesMinusI(e-conjugate(e))*0.5;
-	auto sre = (s+conjugate(s))*0.5;
-	auto sim = timesMinusI(s-conjugate(s))*0.5;
-
-	if ( dag ) {
-	  // adjoint of the reverse hop: Omega^dag ( 1 - e.gamma ), with the reverse leg's coefficients
-	  multGammaX(t1,chi);
-	  multGammaY(t2,chi);
-	  auto w = chi - ere*t1 - eim*t2;
-	  multGammaY(t1,w);
-	  multGammaX(t2,t1);
-	  res = res + k*(sre*w + sim*t2);
-	} else {
-	  // ( 1 - e.gamma ) Omega
-	  multGammaY(t1,chi);
-	  multGammaX(t2,t1);
-	  auto w = sre*chi - sim*t2;
-	  multGammaX(t1,w);
-	  multGammaY(t2,w);
-	  res = res + k*(w - ere*t1 - eim*t2);
-	}
-      }
-      // Flat legs: ( 1 - gamma_Z ) forward and ( 1 + gamma_Z ) backward; exchanged in the adjoint
-      {
-	auto SE  = st_v.GetEntry(legTp,ss);
-	auto chi = U_v(ss)(legTp)*coalescedReadRotate(in_v[Ls*SE->_offset+s5](),SE->_permute ? 1 : 0);
-	auto k   = K_v(ss)(legTp);
-	multGammaZ(t1,chi);
-	if ( dag ) {
-	  res = res + k*(chi + t1);
-	} else {
-	  res = res + k*(chi - t1);
-	}
-      }
-      {
-	auto SE  = st_v.GetEntry(legTm,ss);
-	auto chi = U_v(ss)(legTm)*coalescedReadRotate(in_v[Ls*SE->_offset+s5](),SE->_permute ? Nsimdm1 : 0);
-	auto k   = K_v(ss)(legTm);
-	multGammaZ(t1,chi);
-	if ( dag ) {
-	  res = res + k*(chi - t1);
-	} else {
-	  res = res + k*(chi + t1);
-	}
-      }
-      res = res*(-0.5);
-      if ( diag ) {
-	auto d = D_v(ss)();
-	if ( dag ) {
-	  res = res + conjugate(d)*in_v(sF)();
-	} else {
-	  res = res + d*in_v(sF)();
-	}
-      }
-      coalescedWrite(out_v[sF](),res);
+      DhopSite(st_v,U_v,K_v,T_v,S_v,D_v,diag,Ls,dag,sF,in_v,out_v);
     });
   }
 
@@ -204,27 +232,34 @@ public:
 
     accelerator_for(ss,grid4->oSites(),Simd::Nsimd(),{
 
-      auto x  = X_v(Ls*ss)();
+      auto x  = coalescedRead(X_v[Ls*ss]());
       auto y  = x;
       auto t1 = x;
       auto t2 = x;
-      auto link = U_v(ss)(0);
+      auto link = coalescedRead(U_v[ss](0));
+      auto UU   = link;
 
       // Sphere links: owned by the hypercuboid sites only
       for(int leg=0;leg<nforward;leg++){
 	link = Zero();
 	if ( ss < cart_sites ) {
 	  auto SE = st_v.GetEntry(leg,ss);
+	  UU = coalescedRead(U_v[ss](leg));
 	  for(int s5=0;s5<Ls;s5++){
-	    x = X_v(Ls*ss+s5)();
-	    y = Y_v(Ls*ss+s5)();
-	    auto chiX = U_v(ss)(leg)*X_v(Ls*SE->_offset+s5)();
-	    auto chiY = U_v(ss)(leg)*Y_v(Ls*SE->_offset+s5)();
+	    x  = coalescedRead(X_v[Ls*ss+s5]());
+	    y  = coalescedRead(Y_v[Ls*ss+s5]());
+	    t1 = coalescedRead(X_v[Ls*SE->_offset+s5]());
+	    t2 = coalescedRead(Y_v[Ls*SE->_offset+s5]());
+	    acceleratorSynchronise();
+	    auto chiX = x;
+	    auto chiY = y;
+	    mult(&chiX,&UU,&t1);
+	    mult(&chiY,&UU,&t2);
 
 	    // A U X(y), forward coefficients: (kappa/2) ( 1 - e.gamma ) Omega
-	    auto k   = K_v(ss)(leg);
-	    auto e   = T_v(ss)(leg);
-	    auto s   = S_v(ss)(leg);
+	    auto k   = coalescedRead(K_v[ss](leg));
+	    auto e   = coalescedRead(T_v[ss](leg));
+	    auto s   = coalescedRead(S_v[ss](leg));
 	    auto ere = (e+conjugate(e))*0.5;
 	    auto eim = timesMinusI(e-conjugate(e))*0.5;
 	    auto sre = (s+conjugate(s))*0.5;
@@ -237,9 +272,9 @@ public:
 	    auto hopX = k*(w - ere*t1 - eim*t2)*0.5;
 
 	    // A'^dag U Y(y), reverse coefficients: (kappa/2) Omega^dag ( 1 - e.gamma )
-	    k   = Kr_v(ss)(leg);
-	    e   = Tr_v(ss)(leg);
-	    s   = Sr_v(ss)(leg);
+	    k   = coalescedRead(Kr_v[ss](leg));
+	    e   = coalescedRead(Tr_v[ss](leg));
+	    s   = coalescedRead(Sr_v[ss](leg));
 	    ere = (e+conjugate(e))*0.5;
 	    eim = timesMinusI(e-conjugate(e))*0.5;
 	    sre = (s+conjugate(s))*0.5;
@@ -267,15 +302,21 @@ public:
 	link = Zero();
 	auto SE = st_v.GetEntry(legTp,ss);
 	int rot = SE->_permute ? 1 : 0;
+	UU = coalescedRead(U_v[ss](legTp));
 	for(int s5=0;s5<Ls;s5++){
-	  x = X_v(Ls*ss+s5)();
-	  y = Y_v(Ls*ss+s5)();
-	  auto chiX = U_v(ss)(legTp)*coalescedReadRotate(X_v[Ls*SE->_offset+s5](),rot);
-	  auto chiY = U_v(ss)(legTp)*coalescedReadRotate(Y_v[Ls*SE->_offset+s5](),rot);
+	  x  = coalescedRead(X_v[Ls*ss+s5]());
+	  y  = coalescedRead(Y_v[Ls*ss+s5]());
+	  t1 = coalescedReadRotate(X_v[Ls*SE->_offset+s5](),rot);
+	  t2 = coalescedReadRotate(Y_v[Ls*SE->_offset+s5](),rot);
+	  acceleratorSynchronise();
+	  auto chiX = x;
+	  auto chiY = y;
+	  mult(&chiX,&UU,&t1);
+	  mult(&chiY,&UU,&t2);
 	  multGammaZ(t1,chiX);
-	  auto hopX = K_v(ss)(legTp)*(chiX - t1)*0.5;
+	  auto hopX = coalescedRead(K_v[ss](legTp))*(chiX - t1)*0.5;
 	  multGammaZ(t1,chiY);
-	  auto hopY = Kr_v(ss)(legTp)*(chiY + t1)*0.5;
+	  auto hopY = coalescedRead(Kr_v[ss](legTp))*(chiY + t1)*0.5;
 	  for(int sp=0;sp<Ns;sp++){
 	    for(int c1=0;c1<nrep;c1++){
 	      for(int c2=0;c2<nrep;c2++){

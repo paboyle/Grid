@@ -326,8 +326,8 @@ int main (int argc, char ** argv)
 	  ComplexD wl = (s==0   ) ? -m : ComplexD(1.0);
 	  for(int i=0;i<Ns;i++){
 	    for(int j=0;j<Ns;j++){
-	      Smat(Index4(row,t,i)*Ls+s,Index4(row,t,j)*Ls+su) += wu*Pm(i,j);
-	      Smat(Index4(row,t,i)*Ls+s,Index4(row,t,j)*Ls+sl) += wl*Pp(i,j);
+	      Smat(Index4(row,t,i)*Ls+s,Index4(row,t,j)*Ls+su) += std::complex<double>(wu*Pm(i,j));
+	      Smat(Index4(row,t,i)*Ls+s,Index4(row,t,j)*Ls+sl) += std::complex<double>(wl*Pp(i,j));
 	    }
 	  }
 	}
@@ -335,8 +335,8 @@ int main (int argc, char ** argv)
     }
     for(int64_t r=0;r<dof5;r++){
       int s = r%Ls;
-      BCS.row(r) = cs[s]*Smat.row(r);
-      BCS(r,r)  += bs[s];
+      BCS.row(r) = std::complex<double>(cs[s])*Smat.row(r);
+      BCS(r,r)  += std::complex<double>(bs[s]);
     }
     for(int r=0;r<dof4;r++){
       for(int c=0;c<dof4;c++){

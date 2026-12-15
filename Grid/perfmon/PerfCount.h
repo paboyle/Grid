@@ -49,12 +49,28 @@ Author: paboyle <paboyle@ph.ed.ac.uk>
 #else
 #include <sys/syscall.h>
 #endif
+// Cycle and performance counters under Grid's own names: a CUDA compiler may or may not declare
+// __rdtsc and __rdpmc itself, depending on its version, so neither is declared or called there.
 #ifdef __x86_64__
 #ifdef GRID_CUDA
-accelerator_inline uint64_t __rdtsc(void) {  return 0; }
-accelerator_inline uint64_t __rdpmc(int ) {  return 0; }
+inline uint64_t GridRdtsc(void)
+{
+  return 0;
+}
+inline uint64_t GridRdpmc(int counter)
+{
+  return 0;
+}
 #else
 #include <x86intrin.h>
+inline uint64_t GridRdtsc(void)
+{
+  return __rdtsc();
+}
+inline uint64_t GridRdpmc(int counter)
+{
+  return __rdpmc(counter);
+}
 #endif
 #endif
 

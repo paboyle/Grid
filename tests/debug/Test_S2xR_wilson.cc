@@ -298,7 +298,7 @@ int main (int argc, char ** argv)
 	  ComplexD link = links(leg)()(0,0);
 	  for(int i=0;i<Ns;i++){
 	    for(int j=0;j<Ns;j++){
-	      Mref(Index(row,t,i),Index(nbr,t,j)) += hop(i,j)*link;
+	      Mref(Index(row,t,i),Index(nbr,t,j)) += std::complex<double>(hop(i,j)*link);
 	    }
 	  }
 	}
@@ -310,7 +310,7 @@ int main (int argc, char ** argv)
 	  ComplexD link = links(6)()(0,0);
 	  for(int i=0;i<Ns;i++){
 	    for(int j=0;j<Ns;j++){
-	      Mref(Index(row,t,i),Index(row,tp,j)) += sign*hop(i,j)*link;
+	      Mref(Index(row,t,i),Index(row,tp,j)) += std::complex<double>(sign*hop(i,j)*link);
 	    }
 	  }
 	}
@@ -321,7 +321,7 @@ int main (int argc, char ** argv)
 	  ComplexD link = links(7)()(0,0);
 	  for(int i=0;i<Ns;i++){
 	    for(int j=0;j<Ns;j++){
-	      Mref(Index(row,t,i),Index(row,tm,j)) += sign*hop(i,j)*link;
+	      Mref(Index(row,t,i),Index(row,tm,j)) += std::complex<double>(sign*hop(i,j)*link);
 	    }
 	  }
 	}

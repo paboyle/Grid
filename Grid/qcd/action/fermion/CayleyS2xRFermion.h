@@ -172,16 +172,27 @@ public:
       int su = ss+((s+1)%ls);
       int sl = ss+((s+ls-1)%ls);
 
-      auto up = in_v(su)();
-      auto lo = up;
+      typedef decltype(coalescedRead(in_v[0]())) calcSpinor;
+      calcSpinor up;
+      calcSpinor lo;
+      calcSpinor phi;
+      calcSpinor tmp;
+
+      tmp = coalescedRead(in_v[su]());
       if ( dag ) {
-	spProj5p(up,in_v(su)());
-	spProj5m(lo,in_v(sl)());
+	spProj5p(up,tmp);
       } else {
-	spProj5m(up,in_v(su)());
-	spProj5p(lo,in_v(sl)());
+	spProj5m(up,tmp);
       }
-      auto wall = m_v(sU)();
+      tmp = coalescedRead(in_v[sl]());
+      if ( dag ) {
+	spProj5m(lo,tmp);
+      } else {
+	spProj5p(lo,tmp);
+      }
+      phi = coalescedRead(phi_v[sF]());
+      acceleratorSynchronise();
+      auto wall = coalescedRead(m_v[sU]());
       if ( dag ) {
 	wall = conjugate(wall);
       }
@@ -193,8 +204,8 @@ public:
 	lo = wall*lo;
 	lo = lo*(-1.0);
       }
-      auto res = pdiag[s]*phi_v(sF)() + pupper[s]*up + plower[s]*lo;
-      coalescedWrite(out_v[sF](),res);
+      tmp = pdiag[s]*phi + pupper[s]*up + plower[s]*lo;
+      coalescedWrite(out_v[sF](),tmp);
     });
   }
 

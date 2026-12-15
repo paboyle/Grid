@@ -180,7 +180,7 @@ int main (int argc, char ** argv)
 	    } else if ( t==tsrc+1 ) {
 	      B(rr*Ns+i,col) = v;
 	    } else {
-	      leak = std::max(leak,std::abs(v));
+	      leak = std::max(leak,abs(v));
 	    }
 	  }
 	}
@@ -192,8 +192,8 @@ int main (int argc, char ** argv)
   for(int r=0;r<dof;r++){
     for(int c=0;c<dof;c++){
       if ( r/Ns != c/Ns ) {
-	offsite = std::max(offsite,std::abs(F(r,c)));
-	offsite = std::max(offsite,std::abs(B(r,c)));
+	offsite = std::max(offsite,abs(F(r,c)));
+	offsite = std::max(offsite,abs(B(r,c)));
       }
     }
   }
@@ -215,9 +215,9 @@ int main (int argc, char ** argv)
 	gaussian(sRNG,z);
 	phi(i) = z;
       }
-      Eigen::VectorXcd Dphi = (A0 + F*std::exp(ComplexD(0.0,k)) + B*std::exp(ComplexD(0.0,-k)))*phi;
+      Eigen::VectorXcd Dphi = (A0 + F*exp(ComplexD(0.0,k)) + B*exp(ComplexD(0.0,-k)))*phi;
       for(int t=0;t<Lt;t++){
-	ComplexD ph = std::exp(ComplexD(0.0,k*t));
+	ComplexD ph = exp(ComplexD(0.0,k*t));
 	Coordinate orthog = Slice(t);
 	for(int rr=0;rr<nv;rr++){
 	  sobj s;
@@ -234,12 +234,12 @@ int main (int argc, char ** argv)
       }
       Dw.M(src,res);
       for(int t=0;t<Lt;t++){
-	ComplexD ph = std::exp(ComplexD(0.0,k*t));
+	ComplexD ph = exp(ComplexD(0.0,k*t));
 	GetSphereSlice(res,slice,Slice(t));
 	for(int rr=0;rr<nv;rr++){
 	  for(int i=0;i<Ns;i++){
 	    ComplexD v = slice[rr]()(i)(0);
-	    worst = std::max(worst,std::abs(v-Dphi(rr*Ns+i)*ph));
+	    worst = std::max(worst,abs(v-Dphi(rr*Ns+i)*ph));
 	  }
 	}
       }
