@@ -13,8 +13,8 @@
  * This documentation is a work in progress.
  * Areas of %Grid that have had particular attention paid to them include:
  *
- * - Gauge actions, starting at \link ../Grid/qcd/action `Grid/qcd/action` \endlink
- * - Parallel I/O, starting at \link ../Grid/parallelIO `Grid/parallelIO` \endlink
+ * - Gauge actions, starting at \link ./Grid/qcd/action `Grid/qcd/action` \endlink
+ * - Parallel I/O, starting at \link ./Grid/parallelIO `Grid/parallelIO` \endlink
  *
  * Certain \ref test_docs "tests from the test suite" are also documented separately.
  *
