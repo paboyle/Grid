@@ -207,7 +207,7 @@ esac
 ############### fermions
 AC_ARG_ENABLE([fermion-instantiations],
      [AS_HELP_STRING([--enable-fermion-instantiations=yes|no],[enable fermion instantiations])],
-     [ac_FERMION_REPS=${enable_fermion_instantiations}], [ac_FERMION_INSTANTIATIONS=yes])
+     [ac_FERMION_INSTANTIATIONS=${enable_fermion_instantiations}], [ac_FERMION_INSTANTIATIONS=yes])
 
 AM_CONDITIONAL(BUILD_FERMION_INSTANTIATIONS, [ test "${ac_FERMION_INSTANTIATIONS}X" == "yesX" ])
 
@@ -425,10 +425,11 @@ fi
 AC_SEARCH_LIBS([__gmpf_init], [gmp],
                [AC_SEARCH_LIBS([mpfr_init], [mpfr],
                                [AC_DEFINE([HAVE_LIBMPFR], [1],
-                                          [Define to 1 if you have the `MPFR' library])]
-                               [have_mpfr=true], [AC_MSG_ERROR([MPFR library not found])])]
-               [AC_DEFINE([HAVE_LIBGMP], [1], [Define to 1 if you have the `GMP' library])]
-               [have_gmp=true])
+                                          [Define to 1 if you have the `MPFR' library])
+                                AC_DEFINE([HAVE_LIBGMP], [1], [Define to 1 if you have the `GMP' library])
+                                have_mpfr=true
+                                have_gmp=true
+                                ])])
 
 if test "${ac_LAPACK}x" != "nox"; then
     AC_SEARCH_LIBS([LAPACKE_sbdsdc], [lapack], [],
@@ -898,15 +899,8 @@ AM_CONDITIONAL(BUILD_CHROMA_REGRESSION,[ test "X${ac_CHROMA}X" == "XyesX" ])
 
 ############### Doxygen
 DX_DOXYGEN_FEATURE([OFF])
-DX_DOT_FEATURE([OFF])
 DX_HTML_FEATURE([ON])
-DX_CHM_FEATURE([OFF])
-DX_CHI_FEATURE([OFF])
-DX_MAN_FEATURE([OFF])
-DX_RTF_FEATURE([OFF])
 DX_XML_FEATURE([OFF])
-DX_PDF_FEATURE([OFF])
-DX_PS_FEATURE([OFF])
 DX_INIT_DOXYGEN([$PACKAGE_NAME], [doxygen.cfg])
 
 ############### Ouput

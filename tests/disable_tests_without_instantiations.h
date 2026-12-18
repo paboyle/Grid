@@ -8,7 +8,7 @@
 int main(void) {
   std::cout << "This build of Grid was configured to exclude fermion instantiations, "
 	    << "which this test relies on. "
-	    << "Please reconfigure and rebuild Grid with --enable-fermion-instantiations"
+	    << "Please reconfigure and rebuild Grid with --enable-fermion-instantiations "
 	    << "to run this test."
 	    << std::endl;
   return 1;

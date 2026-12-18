@@ -25,8 +25,8 @@ Author: Peter Boyle <paboyle@ph.ed.ac.uk>
     See the full license in the file "LICENSE" in the top level distribution directory
     *************************************************************************************/
     /*  END LEGAL */
-#include "disable_tests_without_instantiations.h"
-#ifdef ENABLE_FERMION_INSTANTIATIONS
+#include "disable_tests_without_zmobius.h"
+#if defined (ENABLE_ZMOBIUS) && defined (ENABLE_FERMION_INSTANTIATIONS)
 
 #include <Grid/Grid.h>
 

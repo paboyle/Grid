@@ -1,6 +1,8 @@
 # Doxygen stuff
 html/*
 latex/*
+doxygen-doc/*
+site/*
 
 # Compiled Object files #
 #########################

@@ -34,6 +34,9 @@ Author: Peter Boyle <pboyle@bnl.gov>
 // difference is instruction quality and register pressure alone; where it has
 // lanes, the excess over that is the layout.
 //
+#include "disable_benchmarks_without_instantiations.h"
+#ifdef ENABLE_FERMION_INSTANTIATIONS
+
 #include <Grid/Grid.h>
 
 using namespace Grid;
@@ -147,3 +150,4 @@ int main (int argc, char ** argv)
 
   Grid_finalize();
 }
+#endif
