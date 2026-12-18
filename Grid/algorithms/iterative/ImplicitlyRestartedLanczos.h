@@ -390,14 +390,18 @@ until convergence
 	  basisRotateJ(B,evec,Qt,j,0,Nk,Nm);	    
 	  if( !_Tester.TestConvergence(j,eresid,B,e,evalMaxApprox) ) allconv=0;
 	}
-	if ( allconv ) Nconv = Nstop;
-
-	// test if we converged, if so, terminate
-	std::cout<<GridLogIRL<<" #modes converged: >= "<<Nconv<<"/"<<Nstop<<std::endl;
-	//	if( Nconv>=Nstop || beta_k < betastp){
-	if( Nconv>=Nstop){
-	  goto converged;
-	}
+        // rotate basis one last time after allconv
+        // this way convergence criterion has to pass on rotated vectors, too 
+	if (allconv) {
+          for (int j = 0; j < Nstop; ++j) {
+            RealD e = eval2[j];
+            basisRotateJ(B,evec,Qt,j,0,Nk,Nm);
+            if (_Tester.ReconstructEval(j,eresid,B,e,evalMaxApprox)) ++Nconv;
+          }
+          std::cout << GridLogIRL << " #modes converged: "
+                    << Nconv << "/" << Nstop << std::endl;
+          if (Nconv == Nstop) goto converged;
+        } 
 	  
       } else {
 	std::cout << GridLogIRL << "iter < MinRestart: do not yet test for convergence\n";
@@ -410,13 +414,14 @@ until convergence
   converged:
     {
       Field B(grid); B.Checkerboard() = evec[0].Checkerboard();
-      basisRotate(evec,Qt,0,Nk,0,Nk,Nm);	    
+      basisRotate(evec,Qt,0,Nstop,0,Nk,Nm);	    
       std::cout << GridLogIRL << " Rotated basis"<<std::endl;
       Nconv=0;
       //////////////////////////////////////////////////////////////////////
       // Full final convergence test; unconditionally applied
+      // This veriefies rotation worked, no restart possible any more
       //////////////////////////////////////////////////////////////////////
-      for(int j = 0; j<=Nk; j++){
+      for(int j = 0; j<Nstop; j++){
 	B=evec[j];
 	if( _Tester.ReconstructEval(j,eresid,B,eval2[j],evalMaxApprox) ) {
 	  Nconv++;
